@@ -1,4 +1,5 @@
 import { response } from 'wix-http-functions';
+import { handleSandboxWebhook } from 'backend/hitpay-sandbox-webhook';
 import { members } from 'wix-members.v2';
 import wixData from 'wix-data';
 import { getCurriculumProject, getCurriculumProjects } from 'backend/curriculum';
@@ -712,3 +713,6 @@ export async function post_lmsLevelReadiness(request) {
     return json(200,await levelReadiness(auth.member._id,body.level));
   } catch { return failure(); }
 }
+
+// J3 isolated sandbox inbox. POST only.
+export async function post_hitpaySandbox(request) { return handleSandboxWebhook(request); }
