@@ -1,7 +1,7 @@
 import { response } from 'wix-http-functions';
 import { members } from 'wix-members.v2';
 import wixData from 'wix-data';
-import { getCurriculumProject } from 'backend/curriculum';
+import { getCurriculumProject, getCurriculumProjects } from 'backend/curriculum';
 import { getQuizBank } from 'backend/quiz-banks';
 import { getChallengeCandidates } from 'backend/challenge-candidates';
 import { evaluateFinalBuild, TIME_LIMIT_SECONDS } from 'backend/challenge-rules';
@@ -633,4 +633,80 @@ export async function post_lmsChallengeResume(request) {
     }
     return json(200,challengeView(selected));
   }catch{return failure();}
+}
+
+// Proposed completion policy, deliberately read-only until the owner confirms
+// thresholds and the full verified quiz/candidate migrations have passed QA.
+async function levelReadiness(memberId, level) {
+  const projects = getCurriculumProjects(level);
+  const learningIds = projects.filter(p => p.learning).map(p => p.projectId);
+  const buildingIds = projects.filter(p => p.building === 'manual').map(p => p.projectId);
+  const quizIds = learningIds;
+  const candidateRows = getChallengeCandidates(level);
+  const availableQuizIds = quizIds.filter(id => Boolean(getQuizBank(id)));
+  const scoped = collection => wixData.query(collection)
+    .eq('memberId', memberId).eq('curriculumVersion', VERSION).eq('level', level);
+  const [learning,building,quizzes,challenge] = await Promise.all([
+    scoped('LearningProgress').eq('status','Completed').limit(1000).distinct('projectId', READ),
+    scoped('BuildingProgress').eq('status','Completed').limit(1000).distinct('projectId', READ),
+    scoped('QuizAttempts').eq('passed',true).isNotEmpty('submittedAt').limit(1000).distinct('quizId', READ),
+    scoped('BuildChallenges').eq('status','Submitted').eq('passed',true).limit(1).find(READ)
+  ]);
+  if ([learning,building,quizzes].some(result => result.hasNext())) throw new Error('INCOMPLETE_PROGRESS_QUERY');
+  const measure = (required, actual) => {
+    const done = new Set(actual);
+    const missing = required.filter(id => !done.has(id));
+    return { required:required.length, completed:required.length-missing.length,
+      satisfied:required.length>0 && missing.length===0, remainingProjectIds:missing };
+  };
+  const requirements = {
+    learning:measure(learningIds,learning.items),
+    building:measure(buildingIds,building.items),
+    quizzes:measure(quizIds,quizzes.items),
+    challenge:{ satisfied:challenge.items.length>0 }
+  };
+  const quizCoverageComplete = availableQuizIds.length===quizIds.length && quizIds.length>0;
+  const coverage = {
+    quizBanksAvailable:availableQuizIds.length, quizBanksRequired:quizIds.length,
+    quizCoverageComplete,
+    challengeCandidateVariants:candidateRows.length,
+    // No level's full approved candidate inventory has been certified yet.
+    challengeCoverageVerified:false
+  };
+  const requirementsMet = Object.values(requirements).every(r=>r.satisfied);
+  return {
+    level, nextLevel:level<6?level+1:null,
+    policy:'proposed-all-activities-and-final-build-v1',
+    requirements, coverage, requirementsMet,
+    unlockEnabled:false,
+    blockers:[
+      ...(!quizCoverageComplete?['QUIZ_MIGRATION_INCOMPLETE']:[]),
+      'CHALLENGE_POOL_VERIFICATION_PENDING',
+      'LEVEL_POLICY_CONFIRMATION_PENDING',
+      'RUNTIME_QA_PENDING'
+    ]
+  };
+}
+
+export async function post_lmsLevelReadiness(request) {
+  try {
+    const auth = await identity();
+    if (auth.error) return auth.error;
+    const profile = await findProfile(auth.member._id);
+    if (!profile) return json(404,{error:'STUDENT_NOT_INITIALIZED'});
+    if (!active(profile)) return json(403,{error:'STUDENT_NOT_ACTIVE'});
+    let body;
+    try { body = await request.body.json(); }
+    catch { return json(400,{error:'INVALID_JSON'}); }
+    if (!body || typeof body!=='object' || Array.isArray(body) ||
+        Object.keys(body).length!==1 || !Number.isInteger(body.level) ||
+        body.level<1 || body.level>6) {
+      return json(400,{error:'INVALID_LEVEL_REQUEST'});
+    }
+    if (!await isLevelAccessible(auth.member._id,body.level)) {
+      return json(403,{error:'LEVEL_LOCKED'});
+    }
+    // No LevelProgress writes: fail closed even if every pilot task is passed.
+    return json(200,await levelReadiness(auth.member._id,body.level));
+  } catch { return failure(); }
 }
