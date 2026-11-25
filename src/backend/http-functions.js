@@ -2,6 +2,7 @@ import { response } from 'wix-http-functions';
 import { members } from 'wix-members.v2';
 import wixData from 'wix-data';
 import { getCurriculumProject } from 'backend/curriculum';
+import { getQuizBank } from 'backend/quiz-banks';
 
 const READ = { suppressAuth: true, consistentRead: true };
 const WRITE = { suppressAuth: true };
@@ -87,7 +88,7 @@ async function dashboard(profile) {
     scoped('LevelProgress').limit(50).find(READ),
     scoped('LearningProgress').eq('status', 'Completed').limit(1000).find(READ),
     scoped('BuildingProgress').eq('status', 'Completed').limit(1000).find(READ),
-    scoped('QuizAttempts').limit(1).find(READ),
+    scoped('QuizAttempts').isNotEmpty('submittedAt').limit(1).find(READ),
     scoped('BuildChallenges').limit(1).find(READ),
     scoped('Achievements').limit(50).find(READ)
   ]);
@@ -299,5 +300,160 @@ export async function get_lmsProgress() {
       return [...latest.values()].map(row => activityView(row, mode));
     });
     return json(200, { curriculumVersion: VERSION, activities });
+  } catch { return failure(); }
+}
+
+// Quiz attempts use immutable start and submission records. Client-generated
+// request UUIDs are idempotency keys, scoped to the authenticated student.
+const QUIZ_COUNT = 5;
+const PASS_COUNT = 4;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function quizId(memberId, requestId, phase) {
+  return memberId + '-' + VERSION + '-' + requestId.toLowerCase() + '-' + phase;
+}
+async function quizRow(memberId, requestId, phase) {
+  const result = await wixData.query('QuizAttempts')
+    .eq('_id', quizId(memberId, requestId, phase))
+    .eq('memberId', memberId).eq('curriculumVersion', VERSION)
+    .limit(1).find(READ);
+  return result.items[0] || null;
+}
+async function insertQuiz(row, requestId, phase) {
+  try { return await wixData.insert('QuizAttempts', row, WRITE); }
+  catch (error) {
+    const existing = await quizRow(row.memberId, requestId, phase);
+    if (existing) return existing;
+    throw error;
+  }
+}
+function pickQuizQuestions(bank, previous) {
+  const chosen = [...new Set(bank.questions.map(q => q.topic))].map(topic => {
+    const group = bank.questions.filter(q => q.topic === topic);
+    const fresh = group.filter(q => !previous.includes(q.id));
+    const pool = fresh.length ? fresh : group;
+    return pool[Math.floor(Math.random() * pool.length)];
+  });
+  if (chosen.length !== QUIZ_COUNT) throw new Error('INVALID_QUIZ_BANK');
+  for (let i = chosen.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [chosen[i], chosen[j]] = [chosen[j], chosen[i]];
+  }
+  return chosen.map(q => q.id);
+}
+function publicQuestion(q) {
+  return {
+    id: q.id, topic: q.topic, prompt: q.prompt, choices: q.choices,
+    hint: q.hint, learningSlide: q.learningSlide,
+    ...(q.diagram ? { diagram: q.diagram } : {})
+  };
+}
+function questionsFor(bank, ids) {
+  const selected = ids.map(id => bank.questions.find(q => q.id === id));
+  if (selected.length !== QUIZ_COUNT || selected.some(q => !q) ||
+      new Set(ids).size !== QUIZ_COUNT ||
+      new Set(selected.map(q => q.topic)).size !== QUIZ_COUNT) {
+    throw new Error('INVALID_QUIZ_SELECTION');
+  }
+  return selected;
+}
+function quizResult(row, bank) {
+  const selected = questionsFor(bank, row.answers.questionIds);
+  return {
+    projectId: row.quizId, correctCount: row.correctCount,
+    questionCount: row.questionCount, scorePercent: row.scorePercent,
+    passed: row.passed, submittedAt: row.submittedAt,
+    review: selected.map(q => ({
+      ...publicQuestion(q), correctIndex: q.correctIndex,
+      explanation: q.explanation, selectedIndex: row.answers.selected[q.id]
+    }))
+  };
+}
+async function quizContext(request, allowedKeys) {
+  const auth = await identity();
+  if (auth.error) return auth;
+  const profile = await findProfile(auth.member._id);
+  if (!profile) return {error: json(404, {error:'STUDENT_NOT_INITIALIZED'})};
+  if (!active(profile)) return {error: json(403, {error:'STUDENT_NOT_ACTIVE'})};
+  let body;
+  try { body = await request.body.json(); }
+  catch { return {error: json(400, {error:'INVALID_JSON'})}; }
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).some(key => !allowedKeys.includes(key)) ||
+      typeof body.projectId !== 'string' || body.projectId.length > 100 ||
+      typeof body.requestId !== 'string' || !UUID_PATTERN.test(body.requestId)) {
+    return {error: json(400, {error:'INVALID_QUIZ_REQUEST'})};
+  }
+  const project = getCurriculumProject(body.projectId);
+  const bank = getQuizBank(body.projectId);
+  if (!project || !project.learning || !bank) {
+    return {error: json(404, {error:'QUIZ_NOT_AVAILABLE'})};
+  }
+  if (!await isLevelAccessible(auth.member._id, project.level)) {
+    return {error: json(403, {error:'LEVEL_LOCKED'})};
+  }
+  return {memberId:auth.member._id, body, project, bank};
+}
+
+export async function post_lmsQuizStart(request) {
+  try {
+    const ctx = await quizContext(request, ['projectId','requestId']);
+    if (ctx.error) return ctx.error;
+    const {memberId,body,project,bank} = ctx;
+    const done = await quizRow(memberId, body.requestId, 'done');
+    if (done) {
+      if (done.quizId !== body.projectId) return json(409,{error:'REQUEST_ID_REUSED'});
+      return json(200,{state:'submitted',result:quizResult(done,bank)});
+    }
+    let row = await quizRow(memberId,body.requestId,'start');
+    if (!row) {
+      const last = await wixData.query('QuizAttempts').eq('memberId',memberId)
+        .eq('curriculumVersion',VERSION).eq('quizId',body.projectId)
+        .isNotEmpty('submittedAt').descending('submittedAt').limit(1).find(READ);
+      const previous = last.items[0]?.answers?.questionIds || [];
+      row = await insertQuiz({
+        _id:quizId(memberId,body.requestId,'start'),memberId,
+        level:project.level,quizId:body.projectId,curriculumVersion:VERSION,
+        answers:{questionIds:pickQuizQuestions(bank,previous)},questionCount:QUIZ_COUNT,
+        startedAt:new Date()
+      },body.requestId,'start');
+    }
+    if (row.quizId !== body.projectId) return json(409,{error:'REQUEST_ID_REUSED'});
+    return json(200,{
+      state:'started',requestId:body.requestId,projectId:body.projectId,
+      startedAt:row.startedAt,questions:questionsFor(bank,row.answers.questionIds).map(publicQuestion)
+    });
+  } catch { return failure(); }
+}
+export async function post_lmsQuizSubmit(request) {
+  try {
+    const ctx = await quizContext(request,['projectId','requestId','answers']);
+    if (ctx.error) return ctx.error;
+    const {memberId,body,project,bank} = ctx;
+    const start = await quizRow(memberId,body.requestId,'start');
+    if (!start || start.quizId !== body.projectId) return json(409,{error:'QUIZ_NOT_STARTED'});
+    const done = await quizRow(memberId,body.requestId,'done');
+    if (done) return json(200,quizResult(done,bank));
+    const selected = questionsFor(bank,start.answers.questionIds);
+    const answers = body.answers;
+    if (!answers || typeof answers !== 'object' || Array.isArray(answers) ||
+        Object.keys(answers).length !== QUIZ_COUNT ||
+        selected.some(q => !Object.prototype.hasOwnProperty.call(answers,q.id) ||
+          !Number.isInteger(answers[q.id]) || answers[q.id]<0 || answers[q.id]>3)) {
+      return json(400,{error:'INVALID_QUIZ_ANSWERS'});
+    }
+    const correctCount = selected.filter(q => answers[q.id] === q.correctIndex).length;
+    const submittedAt = new Date();
+    const row = await insertQuiz({
+      _id:quizId(memberId,body.requestId,'done'),memberId,
+      level:project.level,quizId:body.projectId,curriculumVersion:VERSION,
+      answers:{questionIds:start.answers.questionIds,selected:Object.fromEntries(selected.map(q=>[q.id,answers[q.id]]))},
+      correctCount,questionCount:QUIZ_COUNT,scorePercent:correctCount*20,
+      passed:correctCount>=PASS_COUNT,startedAt:start.startedAt,submittedAt,
+      durationSeconds:Math.max(0,Math.floor((submittedAt-new Date(start.startedAt))/1000))
+    },body.requestId,'done');
+    // The first committed submission wins even across concurrent devices.
+    // Only server-side level rules may grant access to the next level.
+    return json(200,quizResult(row,bank));
   } catch { return failure(); }
 }
