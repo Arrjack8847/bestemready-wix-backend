@@ -3,6 +3,8 @@ import { members } from 'wix-members.v2';
 import wixData from 'wix-data';
 import { getCurriculumProject } from 'backend/curriculum';
 import { getQuizBank } from 'backend/quiz-banks';
+import { getChallengeCandidates } from 'backend/challenge-candidates';
+import { evaluateFinalBuild, TIME_LIMIT_SECONDS } from 'backend/challenge-rules';
 
 const READ = { suppressAuth: true, consistentRead: true };
 const WRITE = { suppressAuth: true };
@@ -89,7 +91,7 @@ async function dashboard(profile) {
     scoped('LearningProgress').eq('status', 'Completed').limit(1000).find(READ),
     scoped('BuildingProgress').eq('status', 'Completed').limit(1000).find(READ),
     scoped('QuizAttempts').isNotEmpty('submittedAt').limit(1).find(READ),
-    scoped('BuildChallenges').limit(1).find(READ),
+    scoped('BuildChallenges').eq('status', 'Submitted').limit(1).find(READ),
     scoped('Achievements').limit(50).find(READ)
   ]);
   // Missing levels are virtual defaults; no unnecessary empty rows.
@@ -456,4 +458,179 @@ export async function post_lmsQuizSubmit(request) {
     // Only server-side level rules may grant access to the next level.
     return json(200,quizResult(row,bank));
   } catch { return failure(); }
+}
+
+// Immutable challenge phases: selection, timer start, finish acknowledgement,
+// and submitted assessment. A retry with the same UUID returns its original phase.
+function challengeId(memberId, requestId, phase) {
+  return memberId + '-' + VERSION + '-' + requestId.toLowerCase() + '-' + phase;
+}
+async function challengeRow(memberId, requestId, phase) {
+  const result = await wixData.query('BuildChallenges')
+    .eq('_id', challengeId(memberId,requestId,phase))
+    .eq('memberId', memberId).eq('curriculumVersion', VERSION).limit(1).find(READ);
+  return result.items[0] || null;
+}
+async function insertChallenge(row, requestId, phase) {
+  try { return await wixData.insert('BuildChallenges', row, WRITE); }
+  catch(error) {
+    const existing = await challengeRow(row.memberId,requestId,phase);
+    if (existing) return existing;
+    throw error;
+  }
+}
+async function challengeContext(request, keys) {
+  const auth = await identity();
+  if (auth.error) return auth;
+  const profile = await findProfile(auth.member._id);
+  if (!profile) return {error:json(404,{error:'STUDENT_NOT_INITIALIZED'})};
+  if (!active(profile)) return {error:json(403,{error:'STUDENT_NOT_ACTIVE'})};
+  let body;
+  try { body = await request.body.json(); }
+  catch { return {error:json(400,{error:'INVALID_JSON'})}; }
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).some(k=>!keys.includes(k)) ||
+      typeof body.requestId !== 'string' || !UUID_PATTERN.test(body.requestId) ||
+      !Number.isInteger(body.level) || body.level<1 || body.level>6) {
+    return {error:json(400,{error:'INVALID_CHALLENGE_REQUEST'})};
+  }
+  if (!await isLevelAccessible(auth.member._id,body.level)) {
+    return {error:json(403,{error:'LEVEL_LOCKED'})};
+  }
+  return {memberId:auth.member._id,body};
+}
+function challengeBase(ctx, phase, projectId, variantId, status) {
+  return {
+    _id:challengeId(ctx.memberId,ctx.body.requestId,phase),
+    memberId:ctx.memberId,level:ctx.body.level,projectId,curriculumVersion:VERSION,
+    status,timeLimitSeconds:TIME_LIMIT_SECONDS,assessment:{variantId}
+  };
+}
+function sameChallenge(row, selected) {
+  return row && row.level===selected.level && row.projectId===selected.projectId &&
+    row.assessment?.variantId===selected.assessment?.variantId;
+}
+function candidateFor(row) {
+  return getChallengeCandidates(row.level).find(c=>
+    c.projectId===row.projectId && c.variantId===row.assessment?.variantId);
+}
+function challengeView(row) {
+  const candidate=candidateFor(row);
+  if (!candidate) throw new Error('CHALLENGE_CANDIDATE_UNAVAILABLE');
+  return {level:row.level,projectId:row.projectId,variantId:candidate.variantId,
+    sourceUrl:candidate.sourceUrl,imageUrl:candidate.imageUrl,checks:candidate.questions,
+    status:row.status,timeLimitSeconds:TIME_LIMIT_SECONDS,
+    ...(row.startedAt ? {startedAt:row.startedAt,
+      deadline:new Date(new Date(row.startedAt).getTime()+TIME_LIMIT_SECONDS*1000)} : {}),
+    ...(row.assessment?.finishedAt ? {finishedAt:row.assessment.finishedAt} : {}),
+    ...(row.status==='Submitted' ? {passed:row.passed,criteriaMet:row.criteriaMet,
+      elapsedSeconds:row.elapsedSeconds,overtimeSeconds:row.overtimeSeconds,
+      submittedAt:row.submittedAt,selfReported:true} : {})};
+}
+async function selectedChallenge(ctx) {
+  const row=await challengeRow(ctx.memberId,ctx.body.requestId,'selected');
+  if (!row || row.level!==ctx.body.level || !candidateFor(row)) return null;
+  return row;
+}
+export async function post_lmsChallengeDiscover(request) {
+  try {
+    const ctx=await challengeContext(request,['level','requestId','retryRequestId']);
+    if(ctx.error)return ctx.error;
+    const {memberId,body}=ctx;
+    const existing=await challengeRow(memberId,body.requestId,'selected');
+    if(existing){
+      if(existing.level!==body.level)return json(409,{error:'REQUEST_ID_REUSED'});
+      return json(200,challengeView(existing));
+    }
+    const candidates=getChallengeCandidates(body.level);
+    if(!candidates.length)return json(503,{error:'CHALLENGE_POOL_NOT_READY'});
+    let candidate;
+    if(body.retryRequestId!==undefined){
+      if(typeof body.retryRequestId!=='string'||!UUID_PATTERN.test(body.retryRequestId))
+        return json(400,{error:'INVALID_RETRY_ID'});
+      const previous=await challengeRow(memberId,body.retryRequestId,'submitted');
+      if(!previous||previous.level!==body.level)return json(409,{error:'RETRY_NOT_AVAILABLE'});
+      candidate=candidateFor(previous);
+      if(!candidate)return json(409,{error:'RETRY_CANDIDATE_UNAVAILABLE'});
+    }else{
+      // Draw uniformly over projects, then choose an approved variant.
+      const projects=[...new Set(candidates.map(c=>c.projectId))];
+      const id=projects[Math.floor(Math.random()*projects.length)];
+      const variants=candidates.filter(c=>c.projectId===id);
+      candidate=variants[Math.floor(Math.random()*variants.length)];
+    }
+    const row=await insertChallenge(challengeBase(ctx,'selected',candidate.projectId,candidate.variantId,'Selected'),body.requestId,'selected');
+    if(row.level!==body.level)return json(409,{error:'REQUEST_ID_REUSED'});
+    return json(200,challengeView(row));
+  }catch{return failure();}
+}
+export async function post_lmsChallengeStart(request) {
+  try {
+    const ctx=await challengeContext(request,['level','requestId']);
+    if(ctx.error)return ctx.error;
+    const selected=await selectedChallenge(ctx);
+    if(!selected)return json(409,{error:'CHALLENGE_NOT_SELECTED'});
+    const base=challengeBase(ctx,'started',selected.projectId,selected.assessment.variantId,'Building');
+    const row=await challengeRow(ctx.memberId,ctx.body.requestId,'started')||
+      await insertChallenge({...base,startedAt:new Date()},ctx.body.requestId,'started');
+    if(!sameChallenge(row,selected))return json(409,{error:'CHALLENGE_MISMATCH'});
+    return json(200,challengeView(row));
+  }catch{return failure();}
+}
+export async function post_lmsChallengeFinish(request) {
+  try{
+    const ctx=await challengeContext(request,['level','requestId','acknowledgedFinish']);
+    if(ctx.error)return ctx.error;
+    if(typeof ctx.body.acknowledgedFinish!=='boolean')return json(400,{error:'INVALID_FINISH'});
+    const selected=await selectedChallenge(ctx);
+    const start=await challengeRow(ctx.memberId,ctx.body.requestId,'started');
+    if(!selected||!sameChallenge(start,selected))return json(409,{error:'CHALLENGE_NOT_STARTED'});
+    const base=challengeBase(ctx,'finished',start.projectId,start.assessment.variantId,'Assessment');
+    const row=await challengeRow(ctx.memberId,ctx.body.requestId,'finished')||
+      await insertChallenge({...base,startedAt:start.startedAt,assessment:{
+        ...base.assessment,finishedAt:new Date().toISOString(),
+        acknowledgedFinish:ctx.body.acknowledgedFinish}},ctx.body.requestId,'finished');
+    if(!sameChallenge(row,selected))return json(409,{error:'CHALLENGE_MISMATCH'});
+    return json(200,challengeView(row));
+  }catch{return failure();}
+}
+export async function post_lmsChallengeSubmit(request) {
+  try{
+    const ctx=await challengeContext(request,['level','requestId','checks']);
+    if(ctx.error)return ctx.error;
+    const selected=await selectedChallenge(ctx);
+    const finished=await challengeRow(ctx.memberId,ctx.body.requestId,'finished');
+    if(!selected||!sameChallenge(finished,selected))return json(409,{error:'CHALLENGE_NOT_FINISHED'});
+    const existing=await challengeRow(ctx.memberId,ctx.body.requestId,'submitted');
+    if(existing){
+      if(!sameChallenge(existing,selected))return json(409,{error:'CHALLENGE_MISMATCH'});
+      return json(200,challengeView(existing));
+    }
+    if(!Array.isArray(ctx.body.checks)||ctx.body.checks.length!==5||
+      !ctx.body.checks.every(c=>typeof c==='boolean'))return json(400,{error:'INVALID_CHECKS'});
+    const score=evaluateFinalBuild(new Date(finished.startedAt),
+      new Date(finished.assessment.finishedAt),ctx.body.checks,finished.assessment.acknowledgedFinish);
+    const base=challengeBase(ctx,'submitted',finished.projectId,finished.assessment.variantId,'Submitted');
+    const row=await insertChallenge({...base,...score,startedAt:finished.startedAt,submittedAt:new Date(),
+      assessment:{...base.assessment,...score.assessment,finishedAt:finished.assessment.finishedAt}},
+      ctx.body.requestId,'submitted');
+    if(!sameChallenge(row,selected))return json(409,{error:'CHALLENGE_MISMATCH'});
+    return json(200,challengeView(row));
+  }catch{return failure();}
+}
+export async function post_lmsChallengeResume(request) {
+  try{
+    const ctx=await challengeContext(request,['level','requestId']);
+    if(ctx.error)return ctx.error;
+    const selected=await selectedChallenge(ctx);
+    if(!selected)return json(404,{error:'CHALLENGE_NOT_FOUND'});
+    for(const phase of ['submitted','finished','started']){
+      const row=await challengeRow(ctx.memberId,ctx.body.requestId,phase);
+      if(row){
+        if(!sameChallenge(row,selected))return json(409,{error:'CHALLENGE_MISMATCH'});
+        return json(200,challengeView(row));
+      }
+    }
+    return json(200,challengeView(selected));
+  }catch{return failure();}
 }
