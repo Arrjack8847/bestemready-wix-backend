@@ -1611,3 +1611,8 @@ const PROJECTS = {
 export function getCurriculumProject(id) {
   return Object.prototype.hasOwnProperty.call(PROJECTS, id) ? PROJECTS[id] : null;
 }
+
+export function getCurriculumProjects(level) {
+  return Object.entries(PROJECTS).filter(([, project]) => project.level === level)
+    .map(([projectId, project]) => ({ projectId, ...project }));
+}
