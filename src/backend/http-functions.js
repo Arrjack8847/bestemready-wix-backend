@@ -90,8 +90,8 @@ async function dashboard(profile) {
     scoped('LevelProgress').limit(50).find(READ),
     scoped('LearningProgress').eq('status', 'Completed').limit(1000).find(READ),
     scoped('BuildingProgress').eq('status', 'Completed').limit(1000).find(READ),
-    scoped('QuizAttempts').isNotEmpty('submittedAt').limit(1).find(READ),
-    scoped('BuildChallenges').eq('status', 'Submitted').limit(1).find(READ),
+    scoped('QuizAttempts').isNotEmpty('submittedAt').descending('submittedAt').limit(10).find(READ),
+    scoped('BuildChallenges').eq('status', 'Submitted').descending('submittedAt').limit(10).find(READ),
     scoped('Achievements').limit(50).find(READ)
   ]);
   // Missing levels are virtual defaults; no unnecessary empty rows.
@@ -121,6 +121,8 @@ async function dashboard(profile) {
       buildChallenges: challenges.totalCount,
       achievements: awards.totalCount
     },
+    recentQuizzes: quizzes.items.map(q => ({projectId:q.quizId,level:q.level,scorePercent:q.scorePercent,passed:q.passed,submittedAt:q.submittedAt})),
+    recentChallenges: challenges.items.map(q => ({projectId:q.projectId,level:q.level,criteriaMet:q.criteriaMet,passed:q.passed,elapsedSeconds:q.elapsedSeconds,overtimeSeconds:q.overtimeSeconds,submittedAt:q.submittedAt})),
     achievements: awards.items.map(a => ({
       achievementId: a.achievementId, level: a.level, awardedAt: a.awardedAt
     })),
