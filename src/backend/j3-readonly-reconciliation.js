@@ -12,17 +12,20 @@ const reply=(status,body)=>response({status,headers:{'Content-Type':'application
 export async function reconcileFixedCharge(request){
  const token=request.query?.token;
  if(Date.now()>1795679190000||typeof token!=='string'||!/^[a-f0-9]{48}$/.test(token)||!crypto.timingSafeEqual(crypto.createHash('sha256').update(token).digest(),Buffer.from(expected,'hex')))return reply(404,{ok:false});
- try{
+ const evidence=await getFixedChargeEvidence();
+ return reply(evidence.ok?200:503,evidence);
+}
+export async function getFixedChargeEvidence(){ try{
   const lock=await wixData.get('SandboxCheckoutTrials','j3-rotated-wallet-acceptance-20261126-v1',{suppressAuth:true,consistentRead:true});
-  if(lock?.status!=='reserved_mock_charge_no_retry'||!lock.providerSubscriptionId)return reply(409,{ok:false});
+  if(lock?.status!=='reserved_mock_charge_no_retry'||!lock.providerSubscriptionId)return {ok:false,providerStatus:409};
   const {value:key}=await getSecretValue('HITPAY_SANDBOX_API_KEY');
-  if(typeof key!=='string'||!key.trim())return reply(503,{ok:false});
+  if(typeof key!=='string'||!key.trim())return {ok:false,providerStatus:503};
   const r=await fetch('https://api.sandbox.hit-pay.com/v1/charges/'+id,{method:'GET',headers:{'X-BUSINESS-API-KEY':key,'X-Requested-With':'XMLHttpRequest',Accept:'application/json'},redirect:'error',timeout:10000});
-  if(!r.ok)return reply(502,{ok:false,providerStatus:r.status});
+  if(!r.ok)return {ok:false,providerStatus:r.status};
   const d=await r.json(),p=d.payment_method??{};
   const safe=x=>typeof x==='string'&&/^[a-zA-Z0-9_ .’'-]{1,40}$/.test(x)?x:null;
   const fields={code:safe(p.code),name:safe(p.name),type:safe(p.type),method:safe(p.method),methodLogo:safe(p.method_logo?.method),displayLogo:safe(p.display_logo?.method),displayName:safe(p.display_logo?.displayName),methodDisplayName:safe(p.method_logo?.displayName),scalar:safe(p)};
   const verified=d.id===id&&d.target_id===lock.providerSubscriptionId&&d.target_type==='business_recurring_plan'&&d.status==='succeeded'&&Number(d.amount)===360&&String(d.currency).toUpperCase()==='MYR'&&Number(d.refunded_amount)===0&&(!d.business_id||d.business_id===merchant);
-  return reply(200,{ok:true,providerStatus:200,verified,fields,webhookStatus:typeof d.webhook_status==='boolean'?d.webhook_status:null,webhookLogCount:Array.isArray(d.webhook_logs)?d.webhook_logs.length:null});
- }catch{return reply(503,{ok:false})}
+  return {ok:true,providerStatus:200,verified,fields,webhookStatus:typeof d.webhook_status==='boolean'?d.webhook_status:null,webhookLogCount:Array.isArray(d.webhook_logs)?d.webhook_logs.length:null};
+ }catch{return {ok:false,providerStatus:503}}
 }
