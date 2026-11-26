@@ -37,20 +37,19 @@ async function diagnostic(){
  const w=await read('/v1/webhook-events/'+matches[0].id);
  const salts=[w.salt,w.webhook_salt,w.signing_secret].filter(x=>typeof x==='string'&&x.length);
  const provider={chargeVerified:true,webhookStatus:d.webhook_status,logs:Array.isArray(d.webhook_logs)?d.webhook_logs.slice(0,12).map(logSummary):[],saltAvailable:salts.length>0,saltMatches:salts.length?salts.every(s=>eq(s,salt)):null,endpointMatches:w.url===endpoint,chargeCreated:w.event_types?.includes('charge.created')===true};
- const raw=JSON.stringify({id:qaId,business_id:merchant,qa:true,amount:'0.00',currency:'MYR'}),digest=crypto.createHash('sha256').update(raw).digest('hex'),sig=crypto.createHmac('sha256',salt).update(raw).digest('hex');
- const call=async signature=>{const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json','hitpay-signature':signature,'hitpay-event-object':'charge','hitpay-event-type':'created'},body:raw,redirect:'error',timeout:10000});return r.status;};
- const bad=await call('0'.repeat(64));
- const before=await wixData.query('PaymentWebhookEvents').eq('providerObjectId',qaId).find({suppressAuth:true,consistentRead:true});
- if(before.totalCount!==0)return {provider,duplicate:{preexisting:true,bad}};
- const first=await call(sig);
- const row=await wixData.get('PaymentWebhookEvents',digest,{suppressAuth:true,consistentRead:true});
- const repeats=await Promise.all([call(sig),call(sig),call(sig)]);
- const after=await wixData.query('PaymentWebhookEvents').eq('providerObjectId',qaId).find({suppressAuth:true,consistentRead:true});
- const final=after.items[0];
- const verified=bad===401&&first===200&&repeats.every(s=>s===200)&&after.totalCount===1&&row._id===digest&&final?._id===digest&&final.stateVersion===row.stateVersion&&final.processingStatus===row.processingStatus&&String(final.receivedAt)===String(row.receivedAt);
- return {provider,duplicate:{bad,first,repeats,count:after.totalCount,unchanged:final?.stateVersion===row.stateVersion,verified,qaDigest:digest}};
+ const parsed=v=>{if(typeof v==='string'){try{return JSON.parse(v)}catch{return null}}return v&&typeof v==='object'?v:null;};
+ const keys=o=>Object.keys(o??{}).filter(k=>/^[a-zA-Z_][a-zA-Z_0-9-]{0,40}$/.test(k)).slice(0,30);
+ const detail=(d.webhook_logs??[]).slice(0,4).map(l=>{
+  const req=parsed(l.request_data),res=parsed(l.response_data),head=parsed(req?.headers??req?.request_headers),body=req?.body??req?.payload??req?.data??req?.request_body??req;
+  const b=parsed(body),hs=Object.entries(head??{}).find(([k])=>k.toLowerCase()==='hitpay-signature')?.[1],signature=Array.isArray(hs)?hs[0]:hs;
+  const signaturePresent=typeof signature==='string'&&/^[a-f0-9]{64}$/i.test(signature);
+  const raw=typeof body==='string'?body:JSON.stringify(body??{});
+  const sigMatch=signaturePresent?eq(crypto.createHmac('sha256',salt).update(raw).digest('hex'),signature.toLowerCase()):null;
+  return {requestKeys:keys(req),headerKeys:keys(head),bodyKeys:keys(b),responseKeys:keys(res),rawBodyAvailable:typeof body==='string',signaturePresent,signatureMatchesWix:sigMatch,merchantPresent:typeof b?.business_id==='string',merchantMatches:b?.business_id===merchant,chargeIdMatches:b?.id===charge};
+ });
+ return {provider,detail};
 }
 export async function SandboxCheckoutTrials_beforeInsert(item){
- if(item?._id!=='j3-webhook-diagnostic-qa-20261126-v1'||item.providerReference!==item._id||item.status!=='readonly_probe_requested')return item;
+ if(item?._id!=='j3-webhook-signature-qa-20261126-v2'||item.providerReference!==item._id||item.status!=='readonly_probe_requested')return item;
  try{const result=await diagnostic();return {...item,status:'readonly_probe_completed',checkoutUrl:JSON.stringify(result)};}catch{return {...item,status:'readonly_probe_unconfirmed'};}
 }
