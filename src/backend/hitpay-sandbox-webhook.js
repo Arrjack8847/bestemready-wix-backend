@@ -8,7 +8,7 @@ const getSecretValue=elevate(secrets.getSecretValue);
 import { response } from 'wix-http-functions';
 import { receiveSandboxEvent } from 'backend/hitpay-sandbox-webhook-core';
 const collection='PaymentWebhookEvents';
-const reply=status=>response({status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'},body:JSON.stringify({ok:status===200})});
+const reply=status=>response({status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-J3-Receiver-Revision':'j3-eight-events-v1'},body:JSON.stringify({ok:status===200})});
 function header(request,name){
  const values=Object.entries(request.headers||{}).filter(([key])=>key.toLowerCase()===name).map(([,value])=>value);
  return values.length===1&&typeof values[0]==='string'?values[0]:'';
@@ -28,7 +28,7 @@ async function lookupPaymentRequest(id){
  if(!/^[a-zA-Z0-9_-]{1,128}$/.test(id))throw Error('INVALID_ID');
  const {value:key}=await getSecretValue('HITPAY_SANDBOX_API_KEY');
  if(typeof key!=='string'||!key.trim())throw Error('SANDBOX_KEY_REQUIRED');
- const r=await fetch('https://api.sandbox.hit-pay.com/v1/payment-requests/'+encodeURIComponent(id),{method:'GET',headers:{'X-BUSINESS-API-KEY':key,'X-Requested-With':'XMLHttpRequest',Accept:'application/json'},redirect:'error'});
+ const r=await fetch('https://api.sandbox.hit-pay.com/v1/payment-requests/'+encodeURIComponent(id),{method:'GET',headers:{'X-BUSINESS-API-KEY':key,'X-Requested-With':'XMLHttpRequest',Accept:'application/json'},redirect:'error',timeout:10000});
  if(!r.ok)throw Error('PROVIDER_LOOKUP_UNAVAILABLE');
  const p=await r.json();
  return {id:p.id,business_id:p.business_id,location:p.location?{business_id:p.location.business_id}:undefined};
