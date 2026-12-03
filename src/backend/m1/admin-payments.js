@@ -27,7 +27,7 @@ function closedProof(p,now){
  if(!id(t.providerId)||(p.status==="bound"&&p.providerId!==t.providerId)||!["expired","canceled"].includes(t.status)||!stamp(t.observedAt)||t.observedAt<p.createdAt||t.observedAt>now)throw Error("INVALID_CLOSED_PROOF");
  return t;
 }
-function closedTx(p,t){return tx({...p,providerId:t.providerId,verifiedAt:t.observedAt},"initial","closed-unpaid");}
+function closedTx(p,t,kind="initial"){return tx({...p,providerId:t.providerId,verifiedAt:t.observedAt},kind,"closed-unpaid");}
 export async function paymentDetail({db,crypto,clock,parentId,includeArchives=true}){
  const owner=await db.get("Parents",parentId);if(!fixture(owner,parentId))throw Error("INVALID_PARENT");
  const now=clock.now(),{row,p}=await initial(db,crypto,parentId,now);
@@ -49,8 +49,9 @@ export async function paymentDetail({db,crypto,clock,parentId,includeArchives=tr
     if(entries.length!==ledger.record.history.length+1||entries[0].startsAt!==m.activatedAt||entries[0].expiresAt!==m.expiresAt||ledger.expiresAt!==history.membership.expiresAt)throw Error("PAYMENTS_CHANGED");
     result.transactions[0]=tx(p,"initial","applied",m.activatedAt,m.expiresAt);
     for(let i=0;i<ledger.record.history.length;i++){const e=ledger.record.history[i],v=entries[i+1];if(e.verifiedAt!==v.recordedAt||e.startsAt!==v.startsAt||e.expiresAt!==v.expiresAt||e.verifiedAt>now)throw Error("PAYMENTS_CHANGED");result.transactions.push(tx(e,"renewal","applied",e.startsAt,e.expiresAt));}
+    if(includeArchives)for(const closed of ledger.record.closed??[]){const proof=closedProof(closed,now);if(!proof)throw Error("INVALID_CLOSED_RENEWAL");result.transactions.push(closedTx(closed,proof,"renewal"));}
     const pending=ledger.record.pending;
-    if(pending){if(!stamp(pending.createdAt)||pending.createdAt>now||pending.status==="bound"&&!sandboxCheckoutUrl(pending.checkoutUrl))throw Error("INVALID_PENDING");result.transactions.push(tx(pending,"renewal",checkoutStatus(pending)));}
+    if(pending){if(!stamp(pending.createdAt)||pending.createdAt>now||pending.status==="bound"&&!sandboxCheckoutUrl(pending.checkoutUrl))throw Error("INVALID_PENDING");const proof=closedProof(pending,now);result.transactions.push(proof?closedTx(pending,proof,"renewal"):tx(pending,"renewal",checkoutStatus(pending)));}
    }
   }
  }
@@ -70,7 +71,7 @@ export async function paymentDetail({db,crypto,clock,parentId,includeArchives=tr
   for(const entry of archives)if(JSON.stringify(entry.row)!==JSON.stringify(await db.get(C,entry.key)))throw Error("PAYMENTS_CHANGED");
  }
  if(JSON.stringify(row)!==JSON.stringify(await db.get(C,key(crypto,parentId)))||gkey&&JSON.stringify(g)!==JSON.stringify(await db.get(C,gkey))||ledger&&JSON.stringify(ledger.row)!==JSON.stringify(await db.get(C,ledger.key))||a&&JSON.stringify(a)!==JSON.stringify(await account(db,a.accountId))||!fixture(await db.get("Parents",parentId),parentId))throw Error("PAYMENTS_CHANGED");
- return {...result,transactions:[...result.transactions.reverse(),...archives.map(x=>x.transaction)]};
+ return {...result,transactions:[...result.transactions.reverse(),...archives.map(x=>x.transaction)].sort((a,b)=>b.recordedAt-a.recordedAt)};
 }
 export async function adminPayments({input,db,clock,resolveStaff,membershipCryptoFor}){
  const list=input?.action==="payment-families",detail=input?.action==="payment-family-detail";
