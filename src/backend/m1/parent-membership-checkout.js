@@ -12,7 +12,7 @@ import {readMembershipHistory} from "./membership-status.js";
 import {dispatchMembershipRenewal} from "./membership-renewal.js";
 import {enrollPaidNickname} from "./paid-nickname-enrollment.js";
 import {savePaidStudentDetails} from "./paid-student-details.js";
-import {validateEnrollmentPayment} from './parent-payment-verification.js';
+import {validateEnrollmentPayment,terminalUnpaidHistory} from './parent-payment-verification.js';
 import {createPreviewSessionAccess} from "./parent-auth/preview-otp.js";
 import {NOTICE_VERSION} from "./parent-auth/family-preview.js";
 export const CHECKOUT_TERMS="preview-initial-membership-v1";
@@ -127,7 +127,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    if(!id(providerId))return null;
    const lookup=await lookupFor(),observation=await lookup(providerId),p=observation?.provider;
    const evidence=validateEnrollmentPayment({...reserved,providerId},observation);
-   if(evidence.status!=="PAYMENT_NOT_COMPLETED"||!["expired","canceled"].includes(p?.status)||!Array.isArray(p.payments)||p.payments.length!==0)return null;
+   if(evidence.status!=="PAYMENT_NOT_COMPLETED"||!terminalUnpaidHistory(observation))return null;
    return {providerId,status:p.status,observedAt:clock.now()};
   }
   // Recover only on explicit payment-status verification; never replay checkout creation.
@@ -139,7 +139,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
     if(!id(providerId))return reply(409,"RECONCILIATION_REQUIRED");
     const lookup=await lookupFor(),observation=await lookup(providerId),p=observation?.provider;
     const evidence=validateEnrollmentPayment({...reserved,providerId},observation);
-    if(evidence.status==="PAYMENT_NOT_COMPLETED"&&["expired","canceled"].includes(p?.status)&&Array.isArray(p.payments)&&p.payments.length===0){
+    if(evidence.status==="PAYMENT_NOT_COMPLETED"&&terminalUnpaidHistory(observation)){
      if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
      if(terminalProof(reserved)){if(reserved.terminalProof.providerId!==providerId||reserved.terminalProof.status!==p.status)return reply(409,"RECONCILIATION_REQUIRED");return await present(old);}
      const next=encode({...reserved,terminalProof:{providerId,status:p.status,observedAt:clock.now()}});
@@ -166,7 +166,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    const evidence=validateEnrollmentPayment(p,observation);
    if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
    const provider=observation?.provider;
-   if(input?.action==="parent-payment-verify"&&p.status==="bound"&&evidence.status==="PAYMENT_NOT_COMPLETED"&&["expired","canceled"].includes(provider?.status)&&Array.isArray(provider.payments)&&provider.payments.length===0){
+   if(input?.action==="parent-payment-verify"&&p.status==="bound"&&evidence.status==="PAYMENT_NOT_COMPLETED"&&terminalUnpaidHistory(observation)){
     if(terminalProof(p))return p.terminalProof.status===provider.status?await present(old):reply(409,"RECONCILIATION_REQUIRED");
     const next=encode({...p,terminalProof:{providerId:p.providerId,status:provider.status,observedAt:clock.now()}});
     if(await db.replaceIfVersion(C,key,old.stateVersion,next)!==true)return reply(409,"RECONCILIATION_REQUIRED");
