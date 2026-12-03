@@ -1,11 +1,10 @@
 // Server-only signed route-admission protocol. It deliberately carries no user payload or session.
 import {createHmac,randomBytes,timingSafeEqual} from 'crypto';
-import {validBridgeKey,site} from './cloud-probe-protocol.js';
+import {validBridgeKey,site,originOK} from './cloud-probe-protocol.js';
 const GET=new Set(['student/dashboard','student/notification-preferences','booking/slots','learning/grant','learning/history','learning/resume','learning/quiz-review','learning/course-access','commands/status','admin/module/bookings','admin/module/sessions','admin/module/assessments']);
 const POST=new Set(['auth/sign-in','auth/sign-out','student/notification-preferences','booking/create','booking/cancel','booking/waitlist/join','booking/waitlist/accept','learning/start','learning/checkpoint','quiz/begin','quiz/submit','final-build/begin','final-build/submit','admin/command','admin/final-build/decide','parent/context','parent/status','parent/otp/request','parent/otp/verify','parent/logout','parent/consent','parent/family/status','parent/recovery/status','parent/recovery/complete','parent/registration/status','parent/registration/begin','parent/registration/checkout/open','parent/registration/checkout/recover','parent/registration/checkout/reconcile','parent/registration/complete']);
 export const allowedRoute=(method,operation)=>typeof operation==='string'&&(method==='GET'?GET.has(operation):method==='POST'?POST.has(operation):false);
 const hex=(v,n)=>typeof v==='string'&&v.length===n&&/^[a-f0-9]+$/.test(v);
-const originOK=o=>{try{const u=new URL(o);return u.origin===o&&u.protocol==='https:'&&u.hostname.endsWith('.vercel.app')&&!u.port&&!u.username&&!u.password}catch{return false}};
 const exact=(x,k)=>!!x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(n=>Object.hasOwn(x,n));
 const mac=(key,domain,fields)=>createHmac('sha256',Buffer.from(key,'hex')).update(JSON.stringify([domain,site,fields])).digest('hex');
 const eq=(a,b)=>hex(a,64)&&hex(b,64)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
