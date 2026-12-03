@@ -21,6 +21,15 @@ export async function processBookingReminders({db,clock}){
  }
  return false;
 }
+// N1: show only currently confirmed future reservations with their committed notice.
+export function bookingConfirmations(bookings,notices,now){
+ const validKinds=new Set(["booking-confirmed","booking-rescheduled","waitlist-accepted"]);
+ return bookings.filter(b=>b.activity==="robotics"&&b.bookingStatus==="booked"&&b.startAt>now).flatMap(b=>{
+  const matches=notices.filter(n=>validKinds.has(n.kind)&&n.reference===b.bookingId&&n.childId===b.childId&&n.parentId===b.parentId&&n.at===b.createdAt&&n.at<=now);
+  if(matches.length>1)throw Error("AMBIGUOUS_CONFIRMATION");
+  const n=matches[0];return n?[{id:n.id,bookingId:b.bookingId,kind:n.kind,at:n.at,startAt:b.startAt,endAt:b.endAt}]:[];
+ }).sort((a,b)=>a.startAt-b.startAt||a.id.localeCompare(b.id));
+}
 export async function readBookingHistory({db,clock,studentId,accountId,parentId}){
  if(!isChildId(studentId)||!/^s1-[a-f0-9]{64}$/.test(accountId??"")||(parentId!==undefined&&!isChildId(parentId)))throw Error("INVALID_BOOKING_IDENTITY");
  async function owner(){
@@ -47,5 +56,5 @@ export async function readBookingHistory({db,clock,studentId,accountId,parentId}
   messages.push({id:n.id,kind:n.kind,at:n.at,startAt:target.startAt,endAt:target.endAt,expiresAt:n.kind==="waitlist-offer"?target.expiresAt:null});
  }
  messages.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id));
- return {serverNow:now,total:entries.length,items:entries.slice(0,100),notices:messages.slice(0,50)};
+ return {serverNow:now,total:entries.length,items:entries.slice(0,100),notices:messages.slice(0,50),confirmations:bookingConfirmations(robotics,notices,now)};
 }
