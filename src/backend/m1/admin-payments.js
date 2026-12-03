@@ -23,8 +23,8 @@ async function initial(db,crypto,parentId,now){
 const checkoutStatus=p=>p.status==="reserved"?"reconciliation-required":p.status==="bound"?"checkout-pending":"verified-not-applied";
 function closedProof(p,now){
  const t=p?.terminalProof;
- if(p?.status!=="reserved"||!t)return null;
- if(!id(t.providerId)||!["expired","canceled"].includes(t.status)||!stamp(t.observedAt)||t.observedAt<p.createdAt||t.observedAt>now)throw Error("INVALID_CLOSED_PROOF");
+ if(!["reserved","bound"].includes(p?.status)||!t)return null;
+ if(!id(t.providerId)||(p.status==="bound"&&p.providerId!==t.providerId)||!["expired","canceled"].includes(t.status)||!stamp(t.observedAt)||t.observedAt<p.createdAt||t.observedAt>now)throw Error("INVALID_CLOSED_PROOF");
  return t;
 }
 function closedTx(p,t){return tx({...p,providerId:t.providerId,verifiedAt:t.observedAt},"initial","closed-unpaid");}
@@ -63,7 +63,7 @@ export async function paymentDetail({db,crypto,clock,parentId,includeArchives=tr
    seen.add(previous);
    const archiveKey="p5-closed-"+crypto.identityDigest("m1-p5-closed-checkout",previous);
    const saved=await db.get(C,archiveKey),v=decode(saved),original=v.original,t=closedProof(original,now);
-   if(v.scope!=="m1-p5-closed-checkout-v1"||v.parentId!==parentId||v.reference!==previous||v.amountMinor!==36000||v.currency!=="MYR"||!t||v.status!==t.status||v.providerId!==t.providerId||original.scope!==scope||original.parentId!==parentId||original.reference!==previous||original.amountMinor!==36000||original.currency!=="MYR"||original.termsVersion!==CHECKOUT_TERMS||!stamp(original.createdAt)||t.observedAt>after||original.paymentId!=null||original.providerId!=null)throw Error("INVALID_CHECKOUT_ARCHIVE");
+   if(v.scope!=="m1-p5-closed-checkout-v1"||v.parentId!==parentId||v.reference!==previous||v.amountMinor!==36000||v.currency!=="MYR"||!t||v.status!==t.status||v.providerId!==t.providerId||original.scope!==scope||original.parentId!==parentId||original.reference!==previous||original.amountMinor!==36000||original.currency!=="MYR"||original.termsVersion!==CHECKOUT_TERMS||!stamp(original.createdAt)||t.observedAt>after||original.paymentId!=null||(original.status==="reserved"?original.providerId!=null:original.providerId!==t.providerId||!sandboxCheckoutUrl(original.checkoutUrl)))throw Error("INVALID_CHECKOUT_ARCHIVE");
    archives.push({key:archiveKey,row:saved,transaction:closedTx(original,t)});
    previous=original.previousClosedReference;after=original.createdAt;
   }
