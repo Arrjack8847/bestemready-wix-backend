@@ -41,3 +41,20 @@ test('uncertain write, invalid email and fabricated runtime never authorize deli
  f.uncertain();assert.equal(await a.reserve('qa@example.invalid'),false);assert.equal(f.writes(),1);
  assert.throws(()=>createWixEmailBudget({runtime:{}}),/WIX_RUNTIME_NOT_ACCEPTED/);
 });
+
+test('recipient hourly exhaustion and recovered counters survive new runtime',async()=>{
+ const f=fixture(),a=createWixEmailBudget({runtime:await f.runtime()});
+ for(let i=0;i<5;i++){assert.equal(await a.reserve('qa@example.invalid'),true);f.advance(60000)}
+ const b=createWixEmailBudget({runtime:await f.runtime()});assert.equal(await b.reserve('qa@example.invalid'),false);
+ f.advance(3600000);assert.equal(await b.reserve('qa@example.invalid'),true);
+});
+test('daily quota persists across hourly windows and runtime recreation',async()=>{
+ const f=fixture();
+ for(let h=0;h<3;h++){
+  const a=createWixEmailBudget({runtime:await f.runtime()});
+  for(let i=0;i<(h===2?10:25);i++)assert.equal(await a.reserve('qa'+h+'-'+i+'@example.invalid'),true);
+  if(h<2)f.advance(3600000);
+ }
+ const b=createWixEmailBudget({runtime:await f.runtime()});assert.equal(await b.reserve('other@example.invalid'),false);
+ f.advance(86400000);assert.equal(await b.reserve('other@example.invalid'),true);
+});

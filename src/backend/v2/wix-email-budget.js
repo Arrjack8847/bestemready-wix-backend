@@ -35,7 +35,17 @@ export function createWixEmailBudget({runtime}={}){
  // Native cutover is intentionally unavailable until existing sender access and counter
  // continuity are evidenced. Do not replace this with an environment flag or caller assertion.
  function requireNativeEmailCutover(){throw Error('EMAIL_QUOTA_CUTOVER_NOT_ACCEPTED')}
- return Object.freeze({async reserveChallenge(email,challengeId){
+ async function nativeEligibility(email){
+  if(profile!==nativeQaProfile||!validPreviewEmail(email))return false;
+  try{
+   requireLiveAuthority();requireNativeEmailCutover();
+   // A read-only check uses the exact reviewed quota predicates. It grants no
+   // reservation; the subsequent durable CAS still decides under concurrency.
+   const readOnly={get:store.get,async insert(){return true},async replaceIfVersion(){return true}};
+   return await reserveIntegratedEmail({store:readOnly,crypto,clock:{now:clock},email})===null;
+  }catch{return false}
+ }
+ return Object.freeze({eligible:nativeEligibility,async reserveChallenge(email,challengeId){
   if(profile!==nativeQaProfile||!validPreviewEmail(email)||typeof challengeId!=='string'||! /^[a-f0-9]{32}$/.test(challengeId))return false;
   try{
    requireLiveAuthority();requireNativeEmailCutover();

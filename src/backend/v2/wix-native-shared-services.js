@@ -3,6 +3,7 @@
 import {randomUUID} from 'crypto';
 import {requireQaRuntime} from './wix-qa-runtime.js';
 import {createSharedQaRequestStore} from './wix-shared-qa-store.js';
+import {createPreviewSessionAccess} from './preview-otp.js';
 import {createNativeParentConsentAuthority} from './parent-consent.js';
 import {createAccountService} from './account-service.js';
 import {createNativeCentreRuntime} from './centre-runtime.js';
@@ -25,6 +26,12 @@ export async function prepareNativeSharedServices({runtime,context,resolveAdmiss
  required(providers?.parentCrypto,['sessionDigest']);required(providers?.studentCrypto,['hashPin','verifyPin','sessionDigest','sessionToken','rateDigest']);
  const store=createSharedQaRequestStore({runtime,context,resolveAdmission,storageMode,resolveAuthorizationWindow:storageMode==='time-fenced-qa'?policy.resolveAuthorizationWindow:undefined});
  const consent=createNativeParentConsentAuthority({runtime,store,clock,crypto:providers.parentCrypto,selectApprovedConsent:policy.selectApprovedConsent});
+ // Request and verification share the same persisted consent/session authority.
+ const resolveOtp=profile.id==='legacy-fixture'?undefined:async(request,email,action)=>{
+  if(typeof providers.otpFor!=='function')throw Error('NATIVE_OTP_PROVIDER_REQUIRED');
+  return providers.otpFor(request,email,action,consent.otpStore);
+ };
+ const sessionAccess=profile.id==='legacy-fixture'?undefined:createPreviewSessionAccess({store:consent.otpStore,crypto:providers.parentCrypto,clock:{now:clock},accountType:'student-email-proof-v2'});
  const crypto=providers.studentCrypto,dummyCredential=await crypto.hashPin('dummy','000000');
  // A global claim is obtained only after freshly resolving the parent proof against the same authority.
  const claims=createPhase2NicknameClaims({runtime,resolveRegistration:async input=>{
@@ -56,5 +63,5 @@ export async function prepareNativeSharedServices({runtime,context,resolveAdmiss
  const auth=Object.freeze({resolveSnapshot,async resolvePrincipal(request){const t=cookie(request),p=t&&await accounts.resolve(t);return p?{role:'student',studentId:p.id,version:p.version}:null;}});
  const centre=createNativeCentreRuntime({runtime,store,auth,clock,resolveAdminSnapshot:policy.resolveAdminSnapshot,resolveCentreAdminSnapshot:policy.resolveCentreAdminSnapshot,projectGrant:policy.projectGrant,resolveVerifiedActivityEvidence:policy.resolveVerifiedActivityEvidence,selectWaiter:policy.selectWaiter,timerPolicy:policy.timerPolicy,allowAdjustment:policy.allowAdjustment});
  const learning=createLearningService({authority:centre.authority,boundary:contracts.learningBoundary,isCommand:contracts.isCommand,principalScope:contracts.principalScope,draftCheckpointApproved:false});
- return Object.freeze({store,consent,accounts,auth,centre,learning,authority:'LIVE_AUTHORITY_NOT_ACCEPTED'});
+ return Object.freeze({store,consent,accounts,auth,centre,learning,resolveOtp,sessionAccess,authority:'LIVE_AUTHORITY_NOT_ACCEPTED'});
 }
