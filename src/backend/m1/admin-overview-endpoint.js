@@ -48,14 +48,17 @@ const reply=(status,body)=>response({status,headers:{'Content-Type':'application
 export async function adminOverviewPost(req){
  const key=header(req,'x-stem-combined-staff'),token=header(req,'x-bsr-admin-session');
  if(req.query?.rc!=='test-site'||header(req,'origin')||header(req,'authorization')||header(req,'x-bsr-student-proof')||(key&&token)||(key&&!/^[a-f0-9]{64}$/.test(key))||(token&&!/^[A-Za-z0-9_-]{43}$/.test(token)))return reply(403,{ok:false,status:'ADMIN_ACCESS_REQUIRED'});
+ let stage="REQUEST_BODY";
  try{
   const raw=await req.body.text();if(typeof raw!=='string'||raw.length>4096)return reply(400,{ok:false,status:'INVALID_INPUT'});
   let input;try{input=JSON.parse(raw);}catch{return reply(400,{ok:false,status:'INVALID_INPUT'});}
   if(raw.length>1024&&input?.action!=='curriculum-save')return reply(400,{ok:false,status:'INVALID_INPUT'});
   const login=input?.action==='admin-login',logout=input?.action==='admin-logout';
   if(login?(key||token||Object.keys(input).length!==3||!Object.hasOwn(input,'username')||!Object.hasOwn(input,'password')):logout?(key||!token||Object.keys(input).length!==1):(!key&&!token))return reply(403,{ok:false,status:'ADMIN_ACCESS_REQUIRED'});
+  stage='DATA_CONFIGURATION';
   const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',WIX_DEV_DATA_API_KEY:await secret('DEV_DATA_API_KEY')};
   const request=(url,o)=>fetch(url,{method:o.method,headers:o.headers,...(o.body===undefined?{}:{body:o.body}),redirect:'error',timeout:10000});
+  stage='DATA_ADAPTER';
   const db=createWixStore(env,request),clock={now:()=>Date.now()};
   const qa=async()=>createQaAdminAuth({config:await secret('M1_QA_ADMIN_AUTH_V1'),db,clock});
   if(login){
@@ -73,11 +76,15 @@ export async function adminOverviewPost(req){
   }
   if(logout){const result=await (await qa()).logout(token);return reply(200,result);}
   const resolveStaff=async()=>token?await (await qa()).actor(token):resolveOverviewStaff({enabled:await secret('COMBINED_STAFF_ENABLED'),roster:await secret('COMBINED_STAFF_ROSTER_JSON'),key});
+  stage='STAFF_SESSION';
   if(!await resolveStaff())return reply(403,{ok:false,status:'ADMIN_ACCESS_REQUIRED'});
   if(input?.action==='hitpay-checkout-diagnostic'){
    if(Object.keys(input).length!==2||typeof input.reference!=='string'||!/^p5-[a-f0-9]{32}$/.test(input.reference))return reply(400,{ok:false,status:'INVALID_INPUT'});
+   stage='CHECKOUT_DIAGNOSTIC_AUTH';
    const actor=await resolveStaff();if(!actor?.permissions.includes('finance:read'))return reply(403,{ok:false,status:'ADMIN_ACCESS_REQUIRED'});
+   stage='CHECKOUT_DIAGNOSTIC_PROVIDER';
    const result=await diagnoseSandboxCheckout({secret,request,reference:input.reference});
+   stage='CHECKOUT_DIAGNOSTIC_SESSION_RECHECK';
    const fresh=await resolveStaff();if(!fresh||fresh.staffId!==actor.staffId||fresh.version!==actor.version)return reply(403,{ok:false,status:'ADMIN_ACCESS_REQUIRED'});
    return reply(200,result);
   }
@@ -88,10 +95,16 @@ export async function adminOverviewPost(req){
    if(!await resolveStaff())return reply(403,{ok:false,status:'ADMIN_ACCESS_REQUIRED'});
    return reply(200,result);
   }
+  stage='ADMIN_OPERATION';
   const args={input,db,clock,resolveStaff,refundProviderFor:async()=>createSandboxRefundProvider({apiKey:await secret('HITPAY_SANDBOX_API_KEY'),merchant:await secret('HITPAY_BUSINESS_ID'),request}),membershipCryptoFor:async()=>createAuthCrypto({...env,PARENT_AUTH_SECRET:await secret('PARENT_AUTH_SECRET')})};
   const result=input&&typeof input==='object'&&!Array.isArray(input)&&Object.keys(input).length===0?await readAdminOverview({db,clock,resolveStaff}):['memberships','membership-detail'].includes(input?.action)?await dispatchAdminMemberships(args):input?.action==='bookings'?await dispatchAdminBookings(args):['attendance','mark-attendance','check-out'].includes(input?.action)?await dispatchAdminAttendance(args):['checkins','issue-checkin','revoke-checkin'].includes(input?.action)?await dispatchAdminCheckins(args):['learning-sessions','authorize-learning','end-learning'].includes(input?.action)?await dispatchAdminLearning(args):input?.action==='extend-learning'?await adminExtendLearning(args):['final-assessments','grade-final'].includes(input?.action)?await dispatchAdminFinal(args):['practical-assessments','grade-practical'].includes(input?.action)?await dispatchAdminPractical(args):input?.action==='student-performance'?await adminAnalytics(args):input?.action==='student-recommendations'?await adminRecommendations(args):['curriculum-list','curriculum-detail','curriculum-save','curriculum-discard'].includes(input?.action)?await dispatchCurriculum(args):input?.action==='student-xp'?await adminXP(args):input?.action==='student-badges'?await adminBadges(args):['ranking-approval','ranking-set-approval'].includes(input?.action)?await adminRanking(args):input?.action==='student-streak'?await adminStreak(args):input?.action==='student-challenges'?await adminChallenges(args):input?.action==='student-level-rewards'?await adminLevelRewards(args):input?.action==='student-certificates'?await adminCertificates(args):input?.action==='student-academic-notices'?await adminAcademicNotices(args):['centre-hours','centre-hours-save'].includes(input?.action)?await adminCentreHours(args):['centre-capacity','centre-capacity-save'].includes(input?.action)?await adminCentreCapacity(args):['centre-closures','centre-closure-save','centre-closure-remove'].includes(input?.action)?await adminCentreClosures(args):['instructors','instructor-save','instructor-assign','instructor-unassign'].includes(input?.action)?await adminInstructors(args):['equipment','equipment-save','equipment-assign','equipment-unassign'].includes(input?.action)?await adminEquipment(args):input?.action==='centre-analytics'?await adminCentreAnalytics(args):['payment-families','payment-family-detail'].includes(input?.action)?await adminPayments(args):['deposit-review','deposit-review-decide','refund-approve-held'].includes(input?.action)?await adminDepositReview(args):['refund-execute','refund-reconcile'].includes(input?.action)?await adminRefundExecute(args):['manual-booking-context','manual-booking-create','manual-booking-reschedule'].includes(input?.action)?await adminManualBooking(args):['pin-recovery-status','pin-recovery-approve'].includes(input?.action)?await adminPinRecovery(args):input?.action==='admin-activity'?await adminActivity(args):input?.action==='admin-report'?await adminReport(args):await dispatchAdminStudents(args);
   return reply(result.ok?200:result.status==='ADMIN_ACCESS_REQUIRED'?403:result.status==='INVALID_INPUT'?400:409,result);
- }catch{return reply(503,{ok:false,status:'ADMIN_OVERVIEW_UNAVAILABLE'});}
+ }catch(e){
+  const known=['CONFIGURATION_REQUIRED','DEV_DATABASE_NOT_CONFIGURED','WIX_READ_FAILED','INVALID_WIX_RESPONSE','INVALID_RECORD_ID','INVALID_WIX_TIMESTAMP','WIX_INSERT_UNCONFIRMED','WIX_UPDATE_UNCONFIRMED'];
+  const category=known.includes(e?.message)?e.message:e instanceof TypeError?'TYPE_ERROR':'UNCLASSIFIED';
+  console.warn('M1_ADMIN_RUNTIME_FAILURE',stage,category);
+  return reply(503,{ok:false,status:'ADMIN_OVERVIEW_UNAVAILABLE'});
+ }
 }
 
 async function probeHitPaySandbox({secret,request}){
