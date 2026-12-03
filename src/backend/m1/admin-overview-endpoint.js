@@ -1,5 +1,5 @@
 import {sandboxCheckoutUrl} from "./parent-membership-checkout.js";
-import {validateEnrollmentPayment} from "./parent-payment-verification.js";
+import {validateEnrollmentPayment,createSandboxPaymentLookup,enrollmentMerchantConfirmed} from "./parent-payment-verification.js";
 import {createQaAdminAuth} from "./qa-admin-auth.js";
 import {adminReport} from "./admin-reports.js";
 import {adminActivity} from "./admin-activity.js";
@@ -136,11 +136,16 @@ async function diagnoseSandboxCheckout({secret,request,reference}){
  if(!r.ok)return out('DETAIL_HTTP_ERROR',detailCode);
  try{detail=await r.json();}catch{return out('DETAIL_FORMAT_ERROR',detailCode);}
  if(detail?.id!==providerId||detail.reference_number!==reference||!/^360(?:\.0{1,2})?$/.test(String(detail.amount))||String(detail.currency).toUpperCase()!=='MYR')return out('DETAIL_MISMATCH',detailCode);
- const owners=[detail.business_id,detail.location?.business_id].filter(x=>x!=null);
- if(!owners.length||owners.some(x=>x!==merchant))return out('MERCHANT_UNCONFIRMED',detailCode);
+ let observation={merchant,provider:detail};
+ if(!enrollmentMerchantConfirmed(observation)){
+  try{observation=await createSandboxPaymentLookup({apiKey:key,merchant,request})(providerId);}catch{return out('MERCHANT_UNCONFIRMED',detailCode);}
+ }
+ if(!enrollmentMerchantConfirmed(observation))return out('MERCHANT_UNCONFIRMED',detailCode);
+ detail=observation.provider;
+ if(detail?.id!==providerId||detail.reference_number!==reference||!/^360(?:\.0{1,2})?$/.test(String(detail.amount))||String(detail.currency).toUpperCase()!=='MYR')return out('DETAIL_MISMATCH',detailCode);
  if(['expired','failed','canceled','inactive'].includes(detail.status))return out('CHECKOUT_TERMINAL',detailCode);
  if(!sandboxCheckoutUrl(detail.url))return out('CHECKOUT_URL_UNCONFIRMED',detailCode);
  if(detail.allow_repeated_payments!==false)return out('REPEAT_SETTING_UNCONFIRMED',detailCode);
- const v=validateEnrollmentPayment({reference,providerId},{merchant,provider:detail});
+ const v=validateEnrollmentPayment({reference,providerId},observation);
  return out(v.ok?'MATCH_COMPLETED':v.status==='PAYMENT_PENDING'?'MATCH_PENDING':'PAYMENT_EVIDENCE_UNCONFIRMED',detailCode);
 }
