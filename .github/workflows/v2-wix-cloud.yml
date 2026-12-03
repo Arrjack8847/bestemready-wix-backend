@@ -48,7 +48,10 @@ jobs:
         env:
           WIX_CLI_API_KEY: ${{ secrets.WIX_CLI_API_KEY }}
         run: |
-          npm run wix -- login --api-key "$WIX_CLI_API_KEY"
+          key="$(node -e 'const key=(process.env.WIX_CLI_API_KEY||"").trim(); if(!/^[!-~]+$/.test(key)){console.error("WIX_CLI_API_KEY contains internal whitespace or non-ASCII characters; replace with the raw key.");process.exit(1)} process.stdout.write(key)')"
+          printf '::add-mask::%s\n' "$key"
+          npm run wix -- login --api-key "$key"
+          unset key
           npm run wix -- whoami
           npm run wix -- sync-types
           npm run wix -- preview --help
