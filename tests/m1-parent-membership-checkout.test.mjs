@@ -192,3 +192,31 @@ test("B7.4 competing parents cannot consume the same provider payment ID",async(
  assert.equal(records.filter(x=>x.scope==="m1-p6-payment-binding").length,1);
  assert.equal(records.filter(x=>x.status==="verified").length,1);
 });
+
+test("B7.5 interrupted renewal recovers existing payment without creating a second checkout",async()=>{
+ const f=setup();let initialRef,renewalRef,posts=0;
+ const initialLookup=async()=>async()=>evidence(initialRef);
+ const sc=createStudentAuthCrypto({VERCEL_ENV:"preview",STUDENT_AUTH_SECRET:"0123456789abcdef".repeat(4)});
+ await dispatchParentCheckout({...f,input,providerFor:async()=>async ref=>{initialRef=ref;return {providerId:"test-1",checkoutUrl:url};}});
+ await dispatchParentCheckout({...f,input:{action:"parent-student-details",name:"Test Student",birthYear:2015},lookupFor:initialLookup});
+ assert.equal((await dispatchParentCheckout({...f,input:{action:"parent-student-enroll",nickname:"RenewRecovery",pin:"394827",confirmPin:"394827"},lookupFor:initialLookup,studentCryptoFor:async()=>sc})).body.status,"STUDENT_ENROLLED");
+ const grant=JSON.parse([...f.rows].find(([k])=>k.startsWith("SandboxBillingState/membership-m1-"))[1].stateJson);
+ const providerFor=async()=>async ref=>{posts++;renewalRef=ref;throw Error("uncertain");};
+ const create={action:"parent-renewal-create",accepted:true,expectedExpiresAt:grant.expiresAt},verify={action:"parent-renewal-verify"};
+ let paymentStatus="pending",lookupReference;
+ const recoverySearchFor=async()=>async ref=>{assert.equal(ref,renewalRef);return "renew-existing";};
+ const lookupFor=async()=>async providerId=>{assert.equal(providerId,"renew-existing");return evidence(lookupReference??renewalRef,{id:providerId,url,allow_repeated_payments:false,status:paymentStatus,payments:paymentStatus==="completed"?[{id:"renew-payment",status:"succeeded",amount:360,currency:"MYR",refunded_amount:0}]:[]});};
+ const call=(input)=>dispatchParentCheckout({...f,input,providerFor,recoverySearchFor,lookupFor});
+ assert.equal((await call(create)).body.status,"RECONCILIATION_REQUIRED");
+ lookupReference=initialRef;
+ assert.equal((await call(verify)).body.status,"RECONCILIATION_REQUIRED");
+ lookupReference=undefined;
+ assert.equal((await call(verify)).body.status,"RENEWAL_PENDING");
+ assert.equal((await call(create)).body.status,"RENEWAL_PENDING");
+ paymentStatus="completed";
+ const done=await call(verify);
+ assert.equal(done.body.status,"RENEWAL_VERIFIED");
+ assert.equal(done.body.expiresAt,initialMembershipEnd(grant.expiresAt));
+ assert.equal((await call(verify)).body.expiresAt,done.body.expiresAt);
+ assert.equal(posts,1);
+});
