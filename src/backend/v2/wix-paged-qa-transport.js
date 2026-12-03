@@ -36,11 +36,29 @@ export function createPagedQaTransport({runtime}={}){
   const raw=Buffer.from(p.data,'base64');if(raw.length<1||raw.length>pageBytes||raw.toString('base64')!==p.data||hash(raw)!==id)throw Error('CORRUPT_PAGED_PAGE');
   return raw;
  }
+ // Bound concurrent Wix calls; drain the current batch on error and never start another.
+ async function boundedPages(items,deadline,signal,work){
+  const output=[];
+  for(let i=0;i<items.length;i+=4){
+   checkTime(deadline,signal);
+   const results=await Promise.allSettled(items.slice(i,i+4).map(item=>work(item)));
+   const failure=results.find(r=>r.status==='rejected');
+   if(failure)throw failure.reason;
+   checkTime(deadline,signal);
+   output.push(...results.map(r=>r.value));
+  }
+  return output;
+ }
  async function stage(next,deadline,signal){
   if(next?.schemaVersion!==1||!token(next.stateVersion)||typeof next.stateJson!=='string')throw Error('INVALID_PAGED_MUTATION');
   const raw=Buffer.from(next.stateJson,'utf8');if(raw.length<1||raw.length>pagedMaxBytes)throw Error('PAGED_AUTHORITY_LIMIT');
-  const pages=[];for(let off=0;off<raw.length;off+=pageBytes){
-   checkTime(deadline,signal);const bytes=raw.subarray(off,off+pageBytes),id=hash(bytes),t=physical('page',id);
+  const pages=[],unique=new Map();
+  for(let off=0;off<raw.length;off+=pageBytes){
+   const bytes=raw.subarray(off,off+pageBytes),id=hash(bytes);
+   pages.push(id);if(!unique.has(id))unique.set(id,bytes);
+  }
+  await boundedPages([...unique],deadline,signal,async ([id,bytes])=>{
+   const t=physical('page',id);
    let existing;
    try{existing=await page(id,deadline,signal)}catch(e){if(e.message!=='WIX_NOT_FOUND')throw e;}
    if(!existing){
@@ -49,13 +67,15 @@ export function createPagedQaTransport({runtime}={}){
     existing=await page(id,deadline,signal);
    }
    if(!existing.equals(bytes))throw Error('PAGED_CONTENT_MISMATCH');
-   pages.push(id);
-  }
+  });
   return row(head,next.stateVersion,{kind:'v2-paged-head-v1',sha256:hash(raw),bytes:raw.length,pages});
  }
  async function readStrong({collection:c,recordId:id,deadline,signal}){
   check(c,id);const saved=await read(head,deadline,signal),m=manifest(saved);
-  const buffers=[];for(const p of m.pages)buffers.push(await page(p,deadline,signal));
+  const unique=[...new Set(m.pages)];
+  const values=await boundedPages(unique,deadline,signal,p=>page(p,deadline,signal));
+  const byId=new Map(unique.map((id,i)=>[id,values[i]]));
+  const buffers=m.pages.map(id=>byId.get(id));
   const raw=Buffer.concat(buffers);if(raw.length!==m.bytes||hash(raw)!==m.sha256)throw Error('CORRUPT_PAGED_SNAPSHOT');
   return {schemaVersion:1,stateVersion:saved.stateVersion,stateJson:raw.toString('utf8')};
  }
