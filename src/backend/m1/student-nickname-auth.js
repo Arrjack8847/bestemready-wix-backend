@@ -1,0 +1,64 @@
+// S2 independent QA sessions. Reuses S1 account authority and existing student crypto.
+import {normalizeNickname,nicknameRecordId} from "./student-registration.js";
+const A="M1StudentAccounts",S="M1StudentSessions",TTL=14400000;
+const idOK=id=>typeof id==="string"&&/^qa-j2-[a-f0-9]{64}$/.test(id);
+const tokenOK=t=>typeof t==="string"&&/^[A-Za-z0-9_-]{43}$/.test(t);
+const hashOK=t=>typeof t==="string"&&/^[a-f0-9]{32}:[a-f0-9]{64}$/.test(t);
+const versionOK=t=>typeof t==="string"&&/^[a-f0-9]{32}$/.test(t);
+const validAccount=(a,id)=>a&&a.accountStatus==="preview-test"&&idOK(a.studentId)&&typeof a.nickname==="string"&&/^[A-Za-z][A-Za-z0-9_-]{2,23}$/.test(a.nickname)&&a.nicknameKey===normalizeNickname(a.nickname)&&nicknameRecordId(a.nicknameKey)===id&&hashOK(a.pinHash)&&versionOK(a.stateVersion);
+const reply=(http,status,more={})=>({http,body:{ok:http===200,status,...more}});
+const exact=(v,keys)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+export function createNicknameIdentity({db,crypto,clock,rate}){
+ async function readSession(token){
+  if(!tokenOK(token))return null;
+  const digest=crypto.sessionDigest(token),row=await db.get(S,digest),now=clock.now();
+  if(!row||row.sessionDigest!==digest||!/^s1-[a-f0-9]{64}$/.test(row.accountId??"")||!idOK(row.studentId)||!versionOK(row.stateVersion)||!versionOK(row.accountVersion)||!Number.isSafeInteger(row.createdAt)||row.createdAt>now||row.expiresAt!==row.createdAt+TTL||row.expiresAt<=now||row.revokedAt!==0)return null;
+  const account=await db.get(A,row.accountId);
+  if(!validAccount(account,row.accountId)||account.studentId!==row.studentId||account.stateVersion!==row.accountVersion)return null;
+  return {row,account};
+ }
+ async function revoke(token){
+  if(!tokenOK(token))return;
+  const digest=crypto.sessionDigest(token);
+  for(let i=0;i<8;i++){
+   const row=await db.get(S,digest);
+   if(!row)return;
+   if(row.sessionDigest!==digest||!versionOK(row.stateVersion))throw Error("SESSION_INVALID");
+   if(Number.isSafeInteger(row.revokedAt)&&row.revokedAt>0)return;
+   const next={...row,revokedAt:clock.now(),stateVersion:crypto.newVersion()};
+   if(await db.replaceIfVersion(S,digest,row.stateVersion,next)===true){
+    const saved=await db.get(S,digest);
+    if(saved?.sessionDigest===digest&&saved.revokedAt===next.revokedAt&&saved.stateVersion===next.stateVersion)return;
+    throw Error("REVOCATION_UNCONFIRMED");
+   }
+  }
+  throw Error("REVOCATION_UNCONFIRMED");
+ }
+ async function dispatch(input,token=""){
+  try{
+   if(input?.action==="nickname-status"&&exact(input,["action"])){
+    const found=await readSession(token);
+    return found?reply(200,"VERIFIED",{student:{id:found.account.studentId,name:found.account.nickname}}):reply(200,"NOT_VERIFIED");
+   }
+   if(input?.action==="nickname-logout"&&exact(input,["action"])){await revoke(token);return reply(200,"SIGNED_OUT");}
+   if(input?.action!=="nickname-login"||!exact(input,["action","nickname","pin"])||typeof input.nickname!=="string"||!/^[A-Za-z][A-Za-z0-9_-]{2,23}$/.test(input.nickname.trim())||typeof input.pin!=="string"||!/^\d{6}$/.test(input.pin))return reply(400,"INVALID_INPUT");
+   const nickname=normalizeNickname(input.nickname),accountId=nicknameRecordId(nickname);
+   // Bound attempts even for nonexistent accounts; identical rejection for bad nickname/PIN.
+   if(!await rate.reserve("global","m1-s2-login-v1",60,60000)||!await rate.reserve("payer","m1-s2-login:"+nickname,5,900000))return reply(429,"LOGIN_LIMIT");
+   const account=await db.get(A,accountId),valid=validAccount(account,accountId);
+   const good=await crypto.verifyPin(valid?account.studentId:"qa-j2-"+"0".repeat(64),input.pin,valid?account.pinHash:"0".repeat(32)+":"+"0".repeat(64));
+   if(!valid||!good)return reply(401,"SIGN_IN_REFUSED");
+   const fresh=await db.get(A,accountId);
+   if(!validAccount(fresh,accountId)||fresh.studentId!==account.studentId||fresh.stateVersion!==account.stateVersion||fresh.pinHash!==account.pinHash)return reply(401,"SIGN_IN_REFUSED");
+   await revoke(token);
+   const nextToken=crypto.sessionToken();if(!tokenOK(nextToken))throw Error("TOKEN_INVALID");
+   const digest=crypto.sessionDigest(nextToken),now=clock.now();
+   const row={sessionDigest:digest,accountId,studentId:account.studentId,accountVersion:account.stateVersion,createdAt:now,expiresAt:now+TTL,revokedAt:0,stateVersion:crypto.newVersion()};
+   if(await db.insert(S,digest,row)!==true)throw Error("SESSION_INSERT_UNCONFIRMED");
+   const saved=await readSession(nextToken);
+   if(!saved||Object.keys(row).some(k=>saved.row[k]!==row[k]))throw Error("SESSION_UNCONFIRMED");
+   return reply(200,"VERIFIED",{studentToken:nextToken,student:{id:account.studentId,name:account.nickname}});
+  }catch{return reply(503,"AUTH_UNAVAILABLE");}
+ }
+ return {dispatch,readSession,revoke};
+}
