@@ -10,7 +10,7 @@ const exact=(x,keys)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).
 const idOK=x=>typeof x==="string"&&/^qa-j2-[a-f0-9]{64}$/.test(x);
 const ok=(status,body)=>({http:200,body:{ok:true,status,...body}});
 const fail=(http,status)=>({http,body:{ok:false,status}});
-const publicQ=q=>({id:q.id,prompt:q.prompt,choices:[...q.choices],hint:q.hint,...(q.diagram?{diagram:q.diagram}:{})});
+const publicQ=q=>({id:q.id,topic:q.topic,learningSlide:q.learningSlide,prompt:q.prompt,choices:[...q.choices],hint:q.hint,...(q.diagram?{diagram:q.diagram}:{})});
 function validatedBank(projectId,resolveBank){
  const b=resolveBank(projectId);
  if(!b||b.projectId!==projectId||!Array.isArray(b.questions)||b.questions.length!==10||new Set(b.questions.map(q=>q.id)).size!==10)return null;
