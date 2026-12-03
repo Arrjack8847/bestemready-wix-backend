@@ -16,8 +16,8 @@ export async function prepareNativeProviders({runtime,getSecretValue,selectRecip
  if(parentSecret.toLowerCase()===studentSecret.toLowerCase()||!validPreviewEmail(sender)||sender==='onboarding@resend.dev'||!/^[!-~]+$/.test(apiKey)||!/^[!-~]+$/.test(hitpayKey))throw Error('NATIVE_PROVIDER_CONFIGURATION_REQUIRED');
  const review=await resolveApprovedReviewOrigin();
  if(review?.protected!==true||typeof review.origin!=='string')throw Error('PROTECTED_REVIEW_REQUIRED');
- const checkout=createNativeOneOffSandboxTransport({runtime,apiKey:hitpayKey,approvedOrigin:review.origin,returnUrl:review.origin+'/parent/payment-return',resolveRequestId});
- const safeCheckout=profile.id==='legacy-fixture'?checkout:Object.freeze({async create(){throw Error('LIVE_AUTHORITY_NOT_ACCEPTED')},async lookup(){throw Error('LIVE_AUTHORITY_NOT_ACCEPTED')}});
+ // Do not construct an external redirect from a loopback review origin. Native checkout remains held until a verified public return and payment reconciliation are implemented.
+ const safeCheckout=profile.id==='legacy-fixture'?createNativeOneOffSandboxTransport({runtime,apiKey:hitpayKey,approvedOrigin:review.origin,returnUrl:review.origin+'/parent/payment-return',resolveRequestId}):Object.freeze({async create(){throw Error('LIVE_AUTHORITY_NOT_ACCEPTED')},async lookup(){throw Error('LIVE_AUTHORITY_NOT_ACCEPTED')}});
  return Object.freeze({parentCrypto,studentCrypto,checkout:safeCheckout,async otpFor(userRequest,rawEmail,action,otpStore){
   if(profile.id==='legacy-fixture'||!['otp/request','otp/verify'].includes(action)||typeof rawEmail!=='string'||!otpStore)return null;
   const email=rawEmail.trim().toLowerCase();
