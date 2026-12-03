@@ -1,4 +1,4 @@
-name: I3 Wix main cloud preview
+name: I3 Wix main cloud preview and guarded release
 on:
   push:
     branches: [main]
@@ -74,6 +74,17 @@ jobs:
           ./node_modules/.bin/wix login --api-key "$key"
           unset key
           ./node_modules/.bin/wix whoami
+      - name: Stamp exact revision in read-only health response
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const p='src/backend/http-functions.js';
+          const source=readFileSync(p,'utf8');
+          const marker="'X-Content-Type-Options': 'nosniff'";
+          assert.equal(source.split(marker).length,2,'Unexpected health source');
+          writeFileSync(p,source.replace(marker,marker+",\n      'X-BSR-Source-Revision': '"+process.env.GITHUB_SHA+"'"));
+          NODE
       - name: Reserve one cloud preview per exact main revision
         id: claim
         env:
@@ -106,8 +117,110 @@ jobs:
         env:
           CI: 'true'
         run: ./node_modules/.bin/wix preview --source local
-      - name: Record preview-only release boundary
+      - name: Read-only release preflight
+        id: preflight
+        if: steps.claim.outputs.claimed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ENABLED: ${{ vars.WIX_I3_AUTO_PUBLISH }}
+          INITIAL_BASELINE: ${{ vars.WIX_I3_INITIAL_BASELINE_SHA }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {appendFileSync} from 'node:fs';
+          const sha=process.env.GITHUB_SHA;
+          const root='https://api.github.com/repos/Arrjack8847/bestemready-wix-backend';
+          const site='https://designerbestemread.wixstudio.com/my-site-1/_functions/';
+          const request=(path,init={})=>fetch(root+path,{...init,redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json','Content-Type':'application/json','X-GitHub-Api-Version':'2022-11-28'}});
+          const get=async p=>{const r=await request(p);assert.ok(r.ok,'GitHub release metadata unavailable: '+r.status);return r.json()};
+          const read=async (p,init={})=>fetch(site+p,{...init,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});
+          const tags=async prefix=>{const rows=await get('/git/matching-refs/tags/'+prefix);assert.ok(Array.isArray(rows)&&rows.length<100,'Unbounded release history');return new Map(rows.map(x=>[x.ref.slice(10),x.object.sha]))};
+          const receiver=await read('hitpaySandbox',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+          assert.equal(receiver.status,401,'Existing sandbox receiver rejection unavailable');
+          assert.equal(receiver.headers.get('x-j3-receiver-revision'),'j3-eight-events-v1','Existing receiver revision mismatch');
+          const v2=await read('v2CloudHealth');
+          assert.equal(v2.status,404,'Existing V2 endpoint may be live; do not replace it');
+          const health=await read('bsrHealth');
+          assert.ok([200,404].includes(health.status),'Unexpected current health response');
+          let previous=null;
+          if(health.status===200){
+            const j=await health.json();
+            assert.equal(j.service,'be-stem-ready-wix');assert.equal(j.contract,'m1-v1');
+            previous=health.headers.get('x-bsr-source-revision');
+            if(previous!==null)assert.match(previous,/^[a-f0-9]{40}$/);
+          }
+          const [intents,verified,oldIntents,oldVerified]=await Promise.all([tags('wix-i3-main-release-intent-'),tags('wix-i3-main-release-verified-'),tags('wix-v2-release-intent-'),tags('wix-v2-release-verified-')]);
+          for(const [k,v] of oldIntents)assert.equal(oldVerified.get(k.replace('-intent-','-verified-')),v,'Unresolved prior V2 release');
+          for(const [k,v] of intents)assert.equal(verified.get(k.replace('-intent-','-verified-')),v,'Unresolved main release; reconcile without retry');
+          if(previous!==null)assert.equal(verified.get('wix-i3-main-release-verified-'+previous),previous,'Unknown deployed revision');
+          else assert.equal(verified.size,0,'Previously verified release not visible');
+          console.log('Read-only health and legacy receiver checks passed.');
+          if(process.env.RELEASE_ENABLED!=='1'){
+            appendFileSync(process.env.GITHUB_OUTPUT,'ready=false\n');
+            console.log('Publication disabled; no release mutation.');process.exit(0);
+          }
+          const base=previous??process.env.INITIAL_BASELINE;
+          assert.match(base??'',/^[a-f0-9]{40}$/,'First release requires independently established baseline SHA');
+          const diff=await get('/compare/'+base+'...'+sha);
+          assert.equal(diff.status,'ahead','Candidate must descend from approved baseline');
+          assert.ok(Array.isArray(diff.files)&&diff.files.length<300,'Unbounded source comparison');
+          for(const f of diff.files){
+            const p=f.filename;
+            assert.ok(!f.previous_filename && ['added','modified'].includes(f.status),'Removal or rename requires review: '+p);
+            assert.ok(/^(src\/backend\/m1\/|tests\/m1-|docs\/m1-|\.github\/workflows\/)/.test(p)||['src/backend/http-functions.js','scripts/import-s8-quiz-banks.mjs'].includes(p),'Non-isolated source change: '+p);
+          }
+          assert.equal((await get('/git/ref/heads/main')).object.sha,sha,'Superseded release');
+          const ref='tags/wix-i3-main-release-intent-'+sha;
+          const existing=await request('/git/ref/'+ref);
+          assert.equal(existing.status,404,'Existing or ambiguous release attempt');
+          const created=await request('/git/refs',{method:'POST',body:JSON.stringify({ref:'refs/'+ref,sha})});
+          assert.equal(created.status,201,'Release intent unconfirmed; do not retry');
+          assert.equal((await get('/git/ref/'+ref)).object.sha,sha);
+          assert.equal((await get('/git/ref/heads/main')).object.sha,sha,'Main changed after reservation');
+          appendFileSync(process.env.GITHUB_OUTPUT,'ready=true\n');
+          NODE
+      - name: Publish isolated development site source once
+        if: steps.preflight.outputs.ready == 'true'
+        env:
+          CI: 'true'
+        run: ./node_modules/.bin/wix publish --source local --approve-preview
+      - name: Verify exact published revision and original sandbox receiver
+        if: steps.preflight.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          const sha=process.env.GITHUB_SHA;
+          const site='https://designerbestemread.wixstudio.com/my-site-1/_functions/';
+          const read=(p,init={})=>fetch(site+p,{...init,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
+          let matched=false;
+          for(let i=0;i<6;i++){
+            try{
+              const h=await read('bsrHealth');
+              assert.equal(h.status,200);
+              assert.equal(h.headers.get('x-bsr-source-revision'),sha);
+              assert.match(h.headers.get('cache-control')??'',/no-store/i);
+              const j=await h.json();assert.equal(j.service,'be-stem-ready-wix');assert.equal(j.contract,'m1-v1');
+              const w=await read('hitpaySandbox',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+              assert.equal(w.status,401);assert.equal(w.headers.get('x-j3-receiver-revision'),'j3-eight-events-v1');
+              matched=true;break;
+            }catch{if(i<5)await new Promise(r=>setTimeout(r,5000));}
+          }
+          assert.ok(matched,'Release unconfirmed; retain intent; no blind retry or rollback');
+          const root='https://api.github.com/repos/Arrjack8847/bestemready-wix-backend';
+          const request=(p,init={})=>fetch(root+p,{...init,redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json','Content-Type':'application/json','X-GitHub-Api-Version':'2022-11-28'}});
+          const intent=await request('/git/ref/tags/wix-i3-main-release-intent-'+sha);
+          assert.ok(intent.ok);assert.equal((await intent.json()).object.sha,sha);
+          const ref='tags/wix-i3-main-release-verified-'+sha;
+          const created=await request('/git/refs',{method:'POST',body:JSON.stringify({ref:'refs/'+ref,sha})});
+          assert.equal(created.status,201,'Verification record unconfirmed');
+          const saved=await request('/git/ref/'+ref);
+          assert.ok(saved.ok);assert.equal((await saved.json()).object.sha,sha);
+          console.log('Exact source revision and existing receiver verified. LIVE_AUTHORITY_NOT_ACCEPTED.');
+          NODE
+      - name: Record release boundary
         if: success() && steps.claim.outputs.claimed == 'true'
         run: |
-          echo "Cloud preview completed for $GITHUB_SHA on the configured isolated development site." >> "$GITHUB_STEP_SUMMARY"
-          echo 'LIVE_AUTHORITY_NOT_ACCEPTED. Publication is intentionally disabled pending release baseline, revision proof and preservation checks. No CMS mutations, email or payment tests.' >> "$GITHUB_STEP_SUMMARY"
+          echo "Cloud preview completed for $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+          echo 'Publication is conditional on verified release preflight and owner-approved initial baseline. LIVE_AUTHORITY_NOT_ACCEPTED. No provider or CMS acceptance performed.' >> "$GITHUB_STEP_SUMMARY"
