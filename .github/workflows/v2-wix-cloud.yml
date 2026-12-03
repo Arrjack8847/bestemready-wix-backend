@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 env:
   WIX_PHASE2_PUBLISHING_PAUSED: '1'
-  WIX_PHASE2_PREVIEW_ENABLED: '1'
+  WIX_PHASE2_PREVIEW_ENABLED: '0'
 permissions:
   contents: read
 concurrency:
@@ -37,7 +37,7 @@ jobs:
         run: |
           node scripts/v2-ci/guard.mjs
           node --check scripts/v2-ci/reconcile-release.mjs
-          node --test tests/v2-native-bootstrap.test.mjs tests/v2-native-attestation.test.mjs tests/v2-native-qa-namespace.test.mjs
+          node --test tests/v2-native-provider-isolation.test.mjs tests/v2-native-providers.test.mjs tests/v2-wix-settlement-claims.test.mjs
       - name: Check CLI authentication configuration
         if: (env.WIX_PHASE2_PREVIEW_ENABLED == '1' || env.WIX_PHASE2_PUBLISHING_PAUSED != '1')
         env:
