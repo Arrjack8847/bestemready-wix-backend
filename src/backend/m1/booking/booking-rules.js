@@ -1,3 +1,4 @@
+import {capacityFor} from "./centre-capacity.js";
 // B3: identical capacity and overlap rules for display and reservation admission.
 import {POLICY} from "./policy.js";
 import {hasQueue,reservedOffers} from "./automation-state.js";
@@ -6,8 +7,8 @@ export const overlaps=(a,b)=>a.startAt<b.endAt&&b.startAt<a.endAt;
 export function remainingSeats(state,target){
  if(hasQueue(state,target))return 0;
  const occupied=state.bookings.filter(b=>occupying(b)&&b.activity===target.activity&&b.startAt===target.startAt).length+reservedOffers(state,target);
- if(occupied>POLICY.capacityPerActivity)throw Error("INVALID_CAPACITY");
- return POLICY.capacityPerActivity-occupied;
+ if(occupied>capacityFor(state,target))throw Error("INVALID_CAPACITY");
+ return capacityFor(state,target)-occupied;
 }
 export function bookingConflict(state,target,studentId,now){
  const owned=state.bookings.filter(b=>occupying(b)&&b.childId===studentId);

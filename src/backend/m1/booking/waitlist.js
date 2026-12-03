@@ -1,3 +1,4 @@
+import {capacityFor} from "./centre-capacity.js";
 import {withinCentreHours} from "./centre-hours.js";
 // B7: Robotics-only FIFO waitlist, same canonical CAS item, no penalty for expiry.
 import {randomUUID} from "node:crypto";
@@ -45,7 +46,7 @@ async function promote(args,s){
  const queue=a.waitlist.filter(w=>w.activity==="robotics"&&w.status==="queued").sort((a,b)=>a.joinedAt-b.joinedAt);
  const blocked=new Set();let checked=0;
  for(const w of queue){
-  if(blocked.has(w.startAt)||capacity(s,w)>=POLICY.capacityPerActivity)continue;
+  if(blocked.has(w.startAt)||capacity(s,w)>=capacityFor(s,w))continue;
   if((!canBookSlot(w,clock.now())||!withinCentreHours(s,w))){w.status="expired";continue;}
   if(checked++>=16)break;
   try{
@@ -95,7 +96,7 @@ export async function dispatchWaitlist(args){
     const old=a.waitlist.find(x=>owns(x,args)&&same(x,target)&&active(x));
     if(old)return result(s,"ALREADY_JOINED");
     if((!canBookSlot(target,now)||!withinCentreHours(s,target)))return reply(400,"INVALID_SLOT");
-    if(capacity(s,target)<POLICY.capacityPerActivity&&!hasQueue(s,target))return reply(409,"SLOT_AVAILABLE");
+    if(capacity(s,target)<capacityFor(s,target)&&!hasQueue(s,target))return reply(409,"SLOT_AVAILABLE");
     w={...target,id:randomUUID(),childId:studentId,parentId,joinedAt:now,status:"queued",offeredAt:null,expiresAt:null,requestKey};
     const e=await eligibility(args,s,w,accountId);if(e)return reply(409,e);
     if(!await authorized())return reply(401,"NOT_AUTHORIZED");
@@ -113,7 +114,7 @@ export async function dispatchWaitlist(args){
      const e=await eligibility(args,s,w,accountId);if(e)return reply(409,e);
      if(!await authorized())return reply(401,"NOT_AUTHORIZED");
      const at=clock.now();if(at<now||at>=w.expiresAt||(!canBookSlot(w,at)||!withinCentreHours(s,w)))return reply(409,"OFFER_CLOSED");
-     if(capacity(s,w)>POLICY.capacityPerActivity||s.bookings.some(b=>b.bookingId===w.id))return reply(409,"COMMIT_UNCONFIRMED");
+     if(capacity(s,w)>capacityFor(s,w)||s.bookings.some(b=>b.bookingId===w.id))return reply(409,"COMMIT_UNCONFIRMED");
      w.status="accepted";s.bookings.push({bookingId:w.id,childId:studentId,parentId,day:w.day,activity:w.activity,startAt:w.startAt,endAt:w.endAt,bookingStatus:"booked",revision:randomUUID(),createdAt:at,updatedAt:at});status="ACCEPTED";queueNotice(a,"waitlist-accepted",w,w.id,at);
     }
    }
