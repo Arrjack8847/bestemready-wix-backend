@@ -5,7 +5,7 @@ import {createQaAdminAuth} from "../src/backend/m1/qa-admin-auth.js";
 function fixture(){
  const rows=new Map();let now=1700000000000;
  const db={get:async(c,id)=>structuredClone(rows.get(c+"/"+id)??null),insert:async(c,id,row)=>{const k=c+"/"+id;if(rows.has(k))return false;rows.set(k,structuredClone(row));return true;},replaceIfVersion:async(c,id,v,row)=>{const k=c+"/"+id;if(rows.get(k)?.stateVersion!==v)return false;rows.set(k,structuredClone(row));return true;}};
- const salt="ab".repeat(16),password="fixture-only-password",config=JSON.stringify({username:"qa-owner",salt,passwordHash:scryptSync(password,Buffer.from(salt,"hex"),32,{N:32768,r:8,p:1,maxmem:64*1024*1024}).toString("hex"),sessionKey:"0123456789abcdef".repeat(4)});
+ const salt="ab".repeat(16),password="fixture-only-password",config=JSON.stringify({username:"qa-owner",salt,passwordHash:scryptSync(password,Buffer.from(salt,"hex"),32,{N:32768,r:8,p:1,maxmem:64*1024*1024}).toString("hex"),sessionKey:"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"});
  const clock={now:()=>now};return {rows,db,clock,config,password,advance:n=>now+=n};
 }
 test("QA admin authorization is verified by Wix session records, expires and revokes",async()=>{
