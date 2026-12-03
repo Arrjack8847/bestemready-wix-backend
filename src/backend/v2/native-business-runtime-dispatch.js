@@ -1,0 +1,83 @@
+// Fixed Wix Velo entrypoint: no policy, provider, runtime or identity callback is
+// accepted from the HTTP caller. Only the parent proof/session subset is wired.
+import {createHmac} from 'crypto';
+import {secrets} from 'wix-secrets-backend.v2';
+import {elevate} from 'wix-auth';
+import {revision} from 'backend/v2/release-revision';
+import {prepareNativeWixBusinessRuntime} from './wix-native-runtime.js';
+import {prepareWixProviders} from './wix-native-providers.js';
+import {prepareNativeSharedParentSessions} from './wix-native-shared-services.js';
+import {requireQaRuntime,requireLiveAuthority} from './wix-qa-runtime.js';
+import {verifyNativeBusinessInvocation} from './native-business-invocation.js';
+import {signNativeBusinessResponse} from './native-business-response.js';
+import {dispatchNativeParentSession} from './native-parent-session-dispatch.js';
+import {createNativeInvocationLedger} from './wix-native-invocation-ledger.js';
+import {validPreviewEmail} from './secure-auth-transport.js';
+import {site} from './cloud-probe-protocol.js';
+const getSecretValue=elevate(secrets.getSecretValue);
+const allowed=new Set(['parent/otp/request','parent/otp/verify','parent/status','parent/logout']);
+const exact=(v,ks)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===ks.length&&ks.every(k=>Object.hasOwn(v,k));
+const cookieName='__Host-bsr-v2-parent-proof';
+const token=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{43}$/.test(v);
+const hold={status:503,body:{ok:false,code:'LIVE_AUTHORITY_NOT_ACCEPTED'}};
+function parentInput(e){
+ if(e.method!=='POST'||!allowed.has(e.operation))return null;
+ if(e.sessionCookie!==null&&!(e.sessionCookie.startsWith(cookieName+'=')&&token(e.sessionCookie.slice(cookieName.length+1))))return null;
+ const body=e.payload.body;
+ if(e.operation==='parent/status'||e.operation==='parent/logout')return exact(body,[])?{actor:e.sessionCookie?.slice(cookieName.length+1)??null,email:null}:null;
+ const verify=e.operation==='parent/otp/verify';
+ if(!exact(body,verify?['email','code']:['email'])||typeof body.email!=='string'||body.email.length>254||(verify&&!(typeof body.code==='string'&&/^\d{6}$/.test(body.code))))return null;
+ const email=body.email.trim().toLowerCase();
+ return validPreviewEmail(email)?{email,actor:e.sessionCookie?.slice(cookieName.length+1)??null}:null;
+}
+// The current authority gate throws unconditionally. A later accepted capability
+// must bind independent release evidence, the exact site and protected review
+// origin, with expiry. A truthy flag or transport signature is insufficient.
+function acceptedAuthority(origin,now){
+ const authority=requireLiveAuthority();
+ if(authority?.site!==site||authority.revision!==revision||authority.origin!==origin||authority.protectedReview!==true||!Number.isSafeInteger(authority.expiresAt)||authority.expiresAt<=now)throw Error('LIVE_AUTHORITY_NOT_ACCEPTED');
+ return authority;
+}
+export async function dispatchNativeWixBusiness(envelope){
+ let key,origin;
+ try{
+  [key,origin]=await Promise.all(['V2_REVIEW_BRIDGE_KEY','V2_REVIEW_ORIGIN'].map(async n=>(await getSecretValue(n))?.value));
+  if(!key||!origin)return hold;
+  if(!verifyNativeBusinessInvocation({key,envelope,revision,origin}))return {status:403,body:{ok:false,code:'FORBIDDEN'}};
+  const reply=(status,result,setCookie=null)=>({status,body:signNativeBusinessResponse({key,envelope,status,result,setCookie}),setCookie});
+  const fail=(status,code)=>reply(status,{ok:false,code});
+  let authority;try{authority=acceptedAuthority(origin,Date.now())}catch{return fail(503,'LIVE_AUTHORITY_NOT_ACCEPTED')}
+  if(!allowed.has(envelope.operation))return fail(503,'POLICY_PENDING');
+  const input=parentInput(envelope);if(!input)return fail(400,'INVALID_INPUT');
+  // Site-local and REST witnesses and key-bound anchor must be verified using
+  // the business invocation protocol before any QA storage access.
+  const runtime=await prepareNativeWixBusinessRuntime({envelope});
+  const {clock,shardKey}=requireQaRuntime(runtime);
+  const scope=createHmac('sha256',Buffer.from(shardKey,'hex')).update(JSON.stringify(['native-parent-session-scope-v1',input.email===null?'session':'challenge',input.email??input.actor??'anonymous'])).digest('hex');
+  const reservation=await createNativeInvocationLedger({runtime,key,revision,origin}).reserve({envelope,identity:scope});
+  if(reservation.status!=='reserved')return reservation.status==='conflict'?fail(409,'CONFLICT'):reservation.status==='denied'?fail(403,'FORBIDDEN'):fail(503,'RECONCILIATION_REQUIRED');
+  const admittedAt=clock(),expiresAt=Math.min(envelope.at+30000,authority.expiresAt,admittedAt+30000);
+  if(expiresAt<=admittedAt)return fail(503,'RECONCILIATION_REQUIRED');
+  const context=Object.freeze({identity:scope,operation:envelope.operation.replaceAll('/','-'),requestId:envelope.requestId,expiresAt});
+  const active=now=>{
+   try{return now>=admittedAt&&now<expiresAt&&acceptedAuthority(origin,now).expiresAt>=expiresAt&&verifyNativeBusinessInvocation({key,envelope,revision,origin,now})}catch{return false}
+  };
+  const resolveAdmission=({context:bound,now,signal})=>!signal?.aborted&&active(now)&&['identity','operation','requestId','expiresAt'].every(k=>bound[k]===context[k])?{...context,allowed:true}:null;
+  const policy={resolveAuthorizationWindow:({now,signal})=>!signal?.aborted&&active(now)?{notBefore:admittedAt,notAfter:expiresAt}:null};
+  const providers=await prepareWixProviders({runtime,
+   resolveApprovedReviewOrigin:async()=>active(clock())?{origin,protected:true}:null,
+   selectRecipient:async(request,email,action)=>active(clock())&&input.email!==null&&email===input.email&&request?.normalizedEmail===input.email&&request.operation===envelope.operation&&request.origin===origin&&request.requestId===envelope.requestId&&'parent/'+action===envelope.operation,
+   resolveRequestId:()=>envelope.requestId
+  });
+  const services=prepareNativeSharedParentSessions({runtime,context,resolveAdmission,providers,policy,storageMode:'time-fenced-qa'});
+  if(!active(clock()))return fail(503,'RECONCILIATION_REQUIRED');
+  const result=await dispatchNativeParentSession({envelope,services});
+  if(!active(clock()))return fail(503,'RECONCILIATION_REQUIRED');
+  return reply(result.status,result.result,result.setCookie);
+ }catch{
+  // Do not retry an uncertain provider or store effect. If the request remains
+  // authentic, return only a signed reconciliation error, never exception text.
+  try{if(verifyNativeBusinessInvocation({key,envelope,revision,origin}))return {status:503,body:signNativeBusinessResponse({key,envelope,status:503,result:{ok:false,code:'RECONCILIATION_REQUIRED'}})}}catch{}
+  return hold;
+ }
+}
