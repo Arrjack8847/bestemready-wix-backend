@@ -1,4 +1,5 @@
 // P8 uses the exact P7 child identity, not a second independently generated student.
+import {activateInitialMembership} from "./initial-membership.js";
 import {nicknameRecordId,normalizeNickname} from "./student-registration.js";
 import {createStudentRateLimit} from "./student-auth/rate-limit.js";
 const C="SandboxBillingState",A="M1StudentAccounts",scope="m1-p8-student-nickname";
@@ -42,5 +43,7 @@ export async function enrollPaidNickname({input,payment,db,crypto,clock,authorit
  if(!old||old.studentId!==childId||old.nicknameKey!==nicknameKey||normalizeNickname(old.nickname)!==nicknameKey||old.accountStatus!=="preview-test"||!(/^[a-f0-9]{32}$/.test(old.stateVersion??"")))return reply(409,"RECONCILIATION_REQUIRED");
  if(!await studentCrypto.verifyPin(childId,pin,old.pinHash))return reply(409,"STUDENT_ALREADY_ENROLLED");
  if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
+ const membership=await activateInitialMembership({db,crypto,clock,authority,payment,childId,accountId});
+ if(!membership.ok)return reply(membership.http,membership.status);
  return reply(200,"STUDENT_ENROLLED",{student:{id:childId,nickname:old.nickname}});
 }
