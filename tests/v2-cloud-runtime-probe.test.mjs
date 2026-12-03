@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createProbe,verifyProbe,verifyProbeResult} from '../src/backend/v2/cloud-probe-protocol.js';
+import {inspectNativeRuntime} from '../src/backend/v2/cloud-runtime-probe-core.js';
+const key=Array.from({length:32},(_,i)=>i.toString(16).padStart(2,'0')).join(''),revision='a'.repeat(40),origin='https://protected.example.vercel.app',now=1796280000000;
+const secrets={V2_REVIEW_BRIDGE_KEY:key,V2_REVIEW_ORIGIN:origin,HITPAY_SANDBOX_API_KEY:'sandbox-fixture',HITPAY_SANDBOX_WEBHOOK_SALT:'salt-fixture'};
+const probe=createProbe({key,revision,origin,now,nonce:'b'.repeat(64)});
+test('exact release, origin and freshness are authenticated',()=>{assert.equal(verifyProbe({key,probe,revision,origin,now}),true);for(const p of [{...probe,origin:'https://else.vercel.app'},{...probe,revision:'c'.repeat(40)},{...probe,at:now+1},{...probe,nonce:'d'.repeat(64)}])assert.equal(verifyProbe({key,probe:p,revision,origin,now}),false);assert.equal(verifyProbe({key,probe,revision,origin,now:now+30001}),false)});
+test('invalid challenge never reads provider credentials',async()=>{const read=[];const r=await inspectNativeRuntime({probe:{...probe,signature:'0'.repeat(64)},revision,clock:()=>now,getSecretValue:async n=>{read.push(n);return {value:secrets[n]}}});assert.equal(r.status,403);assert.deepEqual(read,['V2_REVIEW_BRIDGE_KEY','V2_REVIEW_ORIGIN'])});
+test('signed diagnostics report only booleans and hold; response tampering fails',async()=>{const r=await inspectNativeRuntime({probe,revision,clock:()=>now,getSecretValue:async n=>({value:secrets[n]})});assert.equal(r.status,200);assert.equal(r.body.status.hitpay,true);assert.equal(r.body.status.resend,false);assert.equal(r.body.authority,'LIVE_AUTHORITY_NOT_ACCEPTED');assert.equal(verifyProbeResult({key,probe,result:r.body}),true);assert.equal(verifyProbeResult({key,probe,result:{...r.body,status:{...r.body.status,resend:true}}}),false);assert.ok(!JSON.stringify(r).includes('sandbox-fixture'));assert.ok(!JSON.stringify(r).includes(key))});
+test('missing bridge secret disables probe',async()=>assert.equal((await inspectNativeRuntime({probe,revision,clock:()=>now,getSecretValue:async()=>({value:''})})).status,503));

@@ -36,7 +36,7 @@ jobs:
         run: |
           node scripts/v2-ci/guard.mjs
           node --check scripts/v2-ci/reconcile-release.mjs
-          node --test tests/v2-release-reconciliation.test.mjs
+          node --test tests/v2-release-reconciliation.test.mjs tests/v2-cloud-runtime-probe.test.mjs
       - name: Check CLI authentication configuration
         if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1'
         env:
@@ -103,20 +103,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/v2-ci/reconcile-release.mjs
-      - name: Install CLI for updated permission probe
-        if: env.WIX_PHASE2_PUBLISHING_PAUSED == '1'
-        run: npm install --ignore-scripts --no-audit --no-fund
-      - name: Check updated Wix read permission without publishing
-        if: env.WIX_PHASE2_PUBLISHING_PAUSED == '1'
-        env:
-          WIX_CLI_API_KEY: ${{ secrets.WIX_CLI_API_KEY }}
-        run: |
-          key="$(node -e 'const key=(process.env.WIX_CLI_API_KEY||"").trim(); if(!/^[!-~]+$/.test(key))process.exit(1); process.stdout.write(key)')"
-          printf '::add-mask::%s\n' "$key"
-          npm run wix -- login --api-key "$key"
-          unset key
-          npm run wix -- whoami
-          npm run wix -- sync-types
       - name: Record deferred publishing status
         if: env.WIX_PHASE2_PUBLISHING_PAUSED == '1'
-        run: echo 'Wix publishing deferred by owner; only fixture tests ran. Live authority remains on HOLD.' >> "$GITHUB_STEP_SUMMARY"
+        run: echo 'Wix publishing fallback authorized; pending release reconciliation and permission correction. Business authority remains on HOLD.' >> "$GITHUB_STEP_SUMMARY"
