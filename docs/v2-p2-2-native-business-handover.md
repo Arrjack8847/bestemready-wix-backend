@@ -1,3 +1,27 @@
+# P2.2 localhost review amendment — 2026-12-03
+
+**PARTIAL_VERIFIED_SOURCE. P2.2 remains incomplete. Not a P2.4 release candidate.** This amendment supersedes the earlier Vercel Phase 2 configuration instructions, not the unresolved business/security requirements below.
+
+Owner architecture: React at exact `http://localhost:8000`, server-only local signed transport, Wix Velo sole business backend and Wix CMS sole database, direct Wix Resend and HitPay sandbox. Vercel hosting deferred to Phase 4. No local business backend. Historical Vercel deployment and sender inventory preserved.
+
+## New verified changes
+- Source checkpoint `03ad5e5a72d8003889c6c1a9ac5f29ef34fcaf60`; authenticated CI run [47079792279](https://github.com/Arrjack8847/bestemready-wix-backend/actions/runs/47079792279), job 144160411300: 8 tests / 8 pass / 0 fail, exact checkout, authenticated Wix CLI preview compilation succeeded. No Wix publication.
+- cloud-probe-protocol.js exports originOK and LOCAL_REVIEW_ORIGIN. Existing signed route, bootstrap and invocation contracts consume the shared predicate. Exact HTTP localhost:8000 is allowed alongside historical protected HTTPS preview origins for backward compatibility; verification still requires exact configured origin and revision, bridge HMAC and freshness. No arbitrary loopback IP, port, userinfo, path, query, fragment or hostname normalization. The signature domains/field order are unchanged.
+- wix-native-providers-core.js no longer constructs a real native checkout transport before the native authority hold. Legacy fixture construction retains existing HTTPS validation. Native create/lookup still throw LIVE_AUTHORITY_NOT_ACCEPTED. Compilation covers this change; actual checkout and provider behavior were not runtime tested.
+- Targeted tests exercise cross-protocol localhost acceptance, alternate-origin denial, signed hold and signed-response verification. No comprehensive regression repeated.
+
+## P2.3 localhost transport coordination
+Authenticated frontend branch integration/v2-p23-frontend-connectivity is still at 70b107db322394de80e22e745648dd930f139021. Its native-business-invocation.mjs still requires a vercel.app origin and its preparer is not mounted in an API handler. No frontend changes made here. P2.3 must mirror origin predicate and domain/field ordering in probe/route/bootstrap/invocation, implement signed response verification including exact Set-Cookie digest, bind the development listener to loopback only, check exact Origin/Host on state-changing browser requests, keep V2_REVIEW_BRIDGE_KEY and exact Wix release server-only, and refuse all unverified payloads/cookies. No Vercel deployment or billing action for Phase 2. Set the existing Wix V2_REVIEW_ORIGIN to exact http://localhost:8000 only in the consolidated owner-approved configuration session; no new credentials or live setting changes here. Review Secure/HttpOnly/SameSite=Strict/__Host- cookie handling on actual localhost browsers; do not remove security flags to force acceptance.
+
+## Payment and email boundary
+Never use localhost as a provider webhook or assume it is a valid HitPay redirect. Remaining design: verified public Wix HTTPS return endpoint if supported by sandbox, bound to an exact server-persisted checkout attempt; return is navigation only and must not grant membership or trust browser payment status. Only authenticated sandbox settlement observation and existing claim logic may credit membership; no checkout URL forwarding until signed schema and provider receipt checks exist. Public return support, safe handoff/reconciliation and durable mapping remain unfinished. No new redirect credential, real payment, or provider call.
+Owner reports new Resend key BESTEMREADY_WixV2 installed as Wix RESEND_API_KEY; not independently tested. Old shared key remains active until safe sender isolation; EMAIL_QUOTA_CUTOVER_NOT_ACCEPTED remains. No send or key rotation.
+
+## Remaining independently executable work
+Full genuine native policy composition and dispatcher, all non-parent-session operation schemas and response projections, administrator identity and authorization, student/family/centre/learning routes, durable domain outcome recovery, sandbox checkout and public return, and frontend transport acceptance remain unresolved. Do not relabel existing fixture dispatcher or signed transport as live authority. Keep LIVE_AUTHORITY_NOT_ACCEPTED. Existing parent OTP four-operation native dispatch stays held. No owner action is required just to continue source implementation.
+
+---
+
 # P2.2 continuation checkpoint — 2026-12-03
 
 **Status: PARTIAL_VERIFIED_SOURCE. P2.2 is incomplete; not eligible for P2.4 consolidated release acceptance.** LIVE_AUTHORITY_NOT_ACCEPTED and EMAIL_QUOTA_CUTOVER_NOT_ACCEPTED remain mandatory. This section supersedes earlier descriptions of diagnostic-only source, without implying live acceptance.
