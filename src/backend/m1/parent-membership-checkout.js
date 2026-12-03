@@ -88,7 +88,8 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    if(row.environment!=="sandbox-qa"||typeof row.stateVersion!=="string"||p.scope!==scope||p.parentId!==parentId||p.amountMinor!==36000||p.currency!=="MYR"||p.termsVersion!==CHECKOUT_TERMS||!/^p5-[a-f0-9]{32}$/.test(p.reference)||!Number.isSafeInteger(p.createdAt)||p.createdAt>clock.now()||!["reserved","bound","verified"].includes(p.status)||(p.status!=="reserved"&&(!id(p.providerId)||!sandboxCheckoutUrl(p.checkoutUrl)))||(p.status==="verified"&&(!id(p.paymentId)||!Number.isSafeInteger(p.verifiedAt)||p.verifiedAt<p.createdAt||p.verifiedAt>clock.now())))throw Error("INVALID_CHECKOUT");
    return p;
   }
-  async function present(row){const p=decode(row);if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");if(!p)return reply(200,"CHECKOUT_AVAILABLE",{amountMinor:36000,currency:"MYR",termsVersion:CHECKOUT_TERMS});if(p.status==="verified")return reply(200,"PAYMENT_VERIFIED",{amountMinor:36000,currency:"MYR"});if(p.status==="bound")return reply(200,"PAYMENT_PENDING",{amountMinor:36000,currency:"MYR",checkoutUrl:p.checkoutUrl});return reply(409,"RECONCILIATION_REQUIRED");}
+  const terminalProof=p=>p?.status==="reserved"&&p.terminalProof&&id(p.terminalProof.providerId)&&["expired","canceled"].includes(p.terminalProof.status)&&Number.isSafeInteger(p.terminalProof.observedAt)&&p.terminalProof.observedAt>=p.createdAt&&p.terminalProof.observedAt<=clock.now();
+  async function present(row){const p=decode(row);if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");if(!p||terminalProof(p))return reply(200,"CHECKOUT_AVAILABLE",{amountMinor:36000,currency:"MYR",termsVersion:CHECKOUT_TERMS});if(p.status==="verified")return reply(200,"PAYMENT_VERIFIED",{amountMinor:36000,currency:"MYR"});if(p.status==="bound")return reply(200,"PAYMENT_PENDING",{amountMinor:36000,currency:"MYR",checkoutUrl:p.checkoutUrl});return reply(409,"RECONCILIATION_REQUIRED");}
   let old=await db.get(C,key);
   if(history){
    const p=decode(old);
@@ -119,6 +120,15 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    return reply(200,"MEMBERSHIP_HISTORY",{history:result});
   }
   if(renewal)return await dispatchMembershipRenewal({input,initial:decode(old),parentId,db,crypto,clock,authority,providerFor,lookupFor,allowedUrl:sandboxCheckoutUrl});
+  // Terminal recovery is allowed only on authenticated, exact, unpaid expiry/cancellation evidence.
+  async function inspectTerminal(reserved){
+   const search=await recoverySearchFor(),providerId=await search(reserved.reference);
+   if(!id(providerId))return null;
+   const lookup=await lookupFor(),observation=await lookup(providerId),p=observation?.provider;
+   const evidence=validateEnrollmentPayment({...reserved,providerId},observation);
+   if(evidence.status!=="PAYMENT_NOT_COMPLETED"||!["expired","canceled"].includes(p?.status)||!Array.isArray(p.payments)||p.payments.length!==0)return null;
+   return {providerId,status:p.status,observedAt:clock.now()};
+  }
   // Recover only on explicit payment-status verification; never replay checkout creation.
   if(input?.action==="parent-payment-verify"&&decode(old)?.status==="reserved"&&recoverySearchFor){
    const reserved=decode(old);
@@ -128,6 +138,14 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
     if(!id(providerId))return reply(409,"RECONCILIATION_REQUIRED");
     const lookup=await lookupFor(),observation=await lookup(providerId),p=observation?.provider;
     const evidence=validateEnrollmentPayment({...reserved,providerId},observation);
+    if(evidence.status==="PAYMENT_NOT_COMPLETED"&&["expired","canceled"].includes(p?.status)&&Array.isArray(p.payments)&&p.payments.length===0){
+     if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
+     const next=encode({...reserved,terminalProof:{providerId,status:p.status,observedAt:clock.now()}});
+     if(await db.replaceIfVersion(C,key,old.stateVersion,next)!==true)return reply(409,"RECONCILIATION_REQUIRED");
+     const fresh=await db.get(C,key);
+     if(fresh?.stateVersion!==next.stateVersion||!terminalProof(decode(fresh)))return reply(409,"RECONCILIATION_REQUIRED");
+     return await present(fresh);
+    }
     if(!sandboxCheckoutUrl(p?.url)||p.allow_repeated_payments!==false||(!evidence.ok&&evidence.status!=="PAYMENT_PENDING"))return reply(409,"RECONCILIATION_REQUIRED");
     recovered={...reserved,status:"bound",providerId,checkoutUrl:p.url};
    }catch{return reply(409,"RECONCILIATION_REQUIRED");}
@@ -161,13 +179,27 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    if(record?.status!=="verified"||record.paymentId!==evidence.paymentId||record.providerId!==p.providerId||record.reference!==p.reference||(won===true&&fresh.stateVersion!==next.stateVersion))return reply(409,"RECONCILIATION_REQUIRED");
    return enrollment?await enrollPaidNickname({input,payment:record,db,crypto,clock,authority,studentCryptoFor}):details?await savePaidStudentDetails({input,payment:record,db,crypto,clock,authority}):await present(fresh);
   }
-  if(old||statusOnly){if(decode(old)?.status==="verified")return reply(409,"PAYMENT_VERIFICATION_REQUIRED");return await present(old);}
+  const prior=decode(old),retry=terminalProof(prior);
+  if((old&&!retry)||statusOnly){if(prior?.status==="verified")return reply(409,"PAYMENT_VERIFICATION_REQUIRED");return await present(old);}
+  if(retry){
+   let proof;
+   try{proof=await inspectTerminal(prior);}catch{return reply(409,"RECONCILIATION_REQUIRED");}
+   if(!proof||proof.providerId!==prior.terminalProof.providerId||proof.status!==prior.terminalProof.status)return reply(409,"RECONCILIATION_REQUIRED");
+   if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
+   // Preserve the original record before replacing its active slot. Stable archive
+   // key makes repeated attempts idempotent without deleting provider history.
+   const archiveKey="p5-closed-"+crypto.identityDigest("m1-p5-closed-checkout",prior.reference);
+   const archive={scope:"m1-p5-closed-checkout-v1",parentId,reference:prior.reference,providerId:proof.providerId,status:proof.status,amountMinor:36000,currency:"MYR",original:prior};
+   let archived=await db.get(C,archiveKey);
+   if(!archived){await db.insert(C,archiveKey,encode(archive));archived=await db.get(C,archiveKey);}
+   if(archived?.environment!=="sandbox-qa"||JSON.stringify(JSON.parse(archived.stateJson))!==JSON.stringify(archive))return reply(409,"RECONCILIATION_REQUIRED");
+  }
   // Resolve configuration before reserving. One pending enrollment per parent. Never automatically retry a POST.
   const provider=await providerFor();
   if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
   const p={scope,parentId,amountMinor:36000,currency:"MYR",termsVersion:CHECKOUT_TERMS,reference:"p5-"+crypto.newVersion(),createdAt:clock.now(),status:"reserved"};
   const reserved=encode(p);
-  if(await db.insert(C,key,reserved)!==true)return await present(await db.get(C,key));
+  if((retry?await db.replaceIfVersion(C,key,old.stateVersion,reserved):await db.insert(C,key,reserved))!==true)return await present(await db.get(C,key));
   const saved=await db.get(C,key);
   if(saved?.stateVersion!==reserved.stateVersion||decode(saved)?.reference!==p.reference||await authority()!==parentId)return reply(409,"RECONCILIATION_REQUIRED");
   try{
