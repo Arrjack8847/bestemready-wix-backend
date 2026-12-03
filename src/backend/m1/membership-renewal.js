@@ -1,6 +1,6 @@
 // Manual sandbox renewal, one unresolved checkout per enrolled student. Never charges automatically.
 import {initialMembershipEnd} from "./initial-membership.js";
-import {validateEnrollmentPayment} from "./parent-payment-verification.js";
+import {validateEnrollmentPayment,terminalUnpaidHistory} from "./parent-payment-verification.js";
 import {readInitialMembership} from "./membership-status.js";
 import {C,readRenewalLedger,encodeRenewal} from "./membership-renewal-ledger.js";
 const exact=(x,keys)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
@@ -36,7 +36,7 @@ export async function dispatchMembershipRenewal({input,initial,parentId,db,crypt
  }
  const terminal=(p,providerId,observation)=>{
   const v=validateEnrollmentPayment({...p,providerId},observation),q=observation?.provider;
-  return v.status==="PAYMENT_NOT_COMPLETED"&&["expired","canceled"].includes(q?.status)&&Array.isArray(q.payments)&&q.payments.length===0?{providerId,status:q.status,observedAt:clock.now()}:null;
+  return v.status==="PAYMENT_NOT_COMPLETED"&&terminalUnpaidHistory(observation)?{providerId,status:q.status,observedAt:clock.now()}:null;
  };
  async function markClosed(p,proof){
   if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
