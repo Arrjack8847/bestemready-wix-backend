@@ -10,3 +10,7 @@ const readNativeItem=(collection,id)=>wixData.get(collection,id,{suppressAuth:tr
 const options=envelope=>({envelope,revision,getSecretValue,request:fetch,readNativeItem});
 export async function verifyNativeWixSite(envelope){return verifyNativeSiteContext(options(envelope))}
 export async function prepareNativeWixQaRuntime({envelope}={}){return openAttestedNativeQaRuntime(options(envelope))}
+
+// The native business envelope has its own domain-separated verification; a
+// bootstrap challenge cannot be promoted to a business invocation.
+export async function prepareNativeWixBusinessRuntime({envelope}={}){return openAttestedNativeQaRuntime({...options(envelope),purpose:'business-invocation'})}
