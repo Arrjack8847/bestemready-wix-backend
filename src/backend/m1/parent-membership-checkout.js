@@ -36,7 +36,24 @@ export function createSandboxMembershipRequest({apiKey,request}){
   return {providerId:p.id,checkoutUrl:p.url};
  };
 }
-export async function dispatchParentCheckout({input,token="",db,crypto,clock,providerFor,lookupFor,studentCryptoFor,depositProviderFor}){
+// B4: read-only exact-reference discovery. The list response is not payment evidence.
+export function createSandboxCheckoutSearch({apiKey,request}){
+ if(typeof apiKey!=="string"||!apiKey.trim())throw Error("SANDBOX_CONFIG_REQUIRED");
+ return async reference=>{
+  if(!/^p5-[a-f0-9]{32}$/.test(reference))throw Error("INVALID_REFERENCE");
+  const query=new URLSearchParams({search:reference,per_page:"100",current_page:"1"});
+  const r=await request("https://api.sandbox.hit-pay.com/v1/payment-requests?"+query.toString(),{method:"GET",headers:{"X-BUSINESS-API-KEY":apiKey,"X-Requested-With":"XMLHttpRequest","Accept":"application/json","Content-Type":"application/x-www-form-urlencoded"},redirect:"error"});
+  if(!r.ok)throw Error("SEARCH_UNCONFIRMED");
+  const payload=await r.json(),rows=Array.isArray(payload)?payload:payload?.data;
+  if(!Array.isArray(rows)||rows.length>=100||rows.some(row=>!row||typeof row.reference_number!=="string"||!id(row.id)))throw Error("SEARCH_UNCONFIRMED");
+  // Never infer absence from a partial or unrecognized page.
+  if(!Array.isArray(payload)&&(payload.next_page_url||payload.links?.next||Number(payload.last_page??payload.meta?.last_page??1)>1||Number(payload.total??payload.meta?.total??rows.length)>rows.length))throw Error("SEARCH_UNCONFIRMED");
+  const matches=rows.filter(row=>row.reference_number===reference);
+  if(matches.length!==1)return null;
+  return matches[0].id;
+ };
+}
+export async function dispatchParentCheckout({input,token="",db,crypto,clock,providerFor,lookupFor,recoverySearchFor,studentCryptoFor,depositProviderFor}){
  try{
   const availability=input?.action==="parent-booking-availability";
   const booking=input?.action==="parent-booking-create";
@@ -72,7 +89,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    return p;
   }
   async function present(row){const p=decode(row);if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");if(!p)return reply(200,"CHECKOUT_AVAILABLE",{amountMinor:36000,currency:"MYR",termsVersion:CHECKOUT_TERMS});if(p.status==="verified")return reply(200,"PAYMENT_VERIFIED",{amountMinor:36000,currency:"MYR"});if(p.status==="bound")return reply(200,"PAYMENT_PENDING",{amountMinor:36000,currency:"MYR",checkoutUrl:p.checkoutUrl});return reply(409,"RECONCILIATION_REQUIRED");}
-  const old=await db.get(C,key);
+  let old=await db.get(C,key);
   if(history){
    const p=decode(old);
    if(p?.status!=="verified")return reply(409,"MEMBERSHIP_NOT_ENROLLED");
@@ -102,6 +119,25 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    return reply(200,"MEMBERSHIP_HISTORY",{history:result});
   }
   if(renewal)return await dispatchMembershipRenewal({input,initial:decode(old),parentId,db,crypto,clock,authority,providerFor,lookupFor,allowedUrl:sandboxCheckoutUrl});
+  // Recover only on explicit payment-status verification; never replay checkout creation.
+  if(input?.action==="parent-payment-verify"&&decode(old)?.status==="reserved"&&recoverySearchFor){
+   const reserved=decode(old);
+   let recovered;
+   try{
+    const search=await recoverySearchFor(),providerId=await search(reserved.reference);
+    if(!id(providerId))return reply(409,"RECONCILIATION_REQUIRED");
+    const lookup=await lookupFor(),observation=await lookup(providerId),p=observation?.provider;
+    const evidence=validateEnrollmentPayment({...reserved,providerId},observation);
+    if(!sandboxCheckoutUrl(p?.url)||p.allow_repeated_payments!==false||(!evidence.ok&&evidence.status!=="PAYMENT_PENDING"))return reply(409,"RECONCILIATION_REQUIRED");
+    recovered={...reserved,status:"bound",providerId,checkoutUrl:p.url};
+   }catch{return reply(409,"RECONCILIATION_REQUIRED");}
+   if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
+   const next=encode(recovered);
+   if(await db.replaceIfVersion(C,key,old.stateVersion,next)!==true)return reply(409,"RECONCILIATION_REQUIRED");
+   old=await db.get(C,key);
+   if(old?.stateVersion!==next.stateVersion||decode(old)?.providerId!==recovered.providerId||decode(old)?.reference!==reserved.reference)return reply(409,"RECONCILIATION_REQUIRED");
+   // Fall through to the existing authenticated payment verification and durable claim.
+  }
   if(verifying||(statusOnly&&decode(old)?.status==="verified")){
    const p=decode(old);if(!p||p.status==="reserved")return (details||enrollment)?reply(409,"PAYMENT_VERIFICATION_REQUIRED"):await present(old);
    if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
