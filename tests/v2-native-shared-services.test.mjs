@@ -7,7 +7,7 @@ import {createNativeParentConsentAuthority} from '../src/backend/v2/parent-conse
 const empty=()=>Object.fromEntries('attempts students periods payments outbox rates sessions refunds audit bookings strikes commands waitlist offers attendance grants'.split(' ').map(k=>[k,[]]));
 const fixture=async()=>{
  const state=empty();let calls=0;
- const request=async(url,init)=>{calls++;assert.equal(init.method,'GET');const id=decodeURIComponent(new URL(url).pathname.split('/').pop());return new Response(JSON.stringify({dataItem:{id,dataCollectionId:'V2ProviderAcceptance',data:{schemaVersion:1,stateVersion:'initial',stateJson:JSON.stringify(state)}}}));};
+ const request=async(url,init)=>{calls++;assert.equal(init.method,'GET');const u=new URL(url);const id=decodeURIComponent(u.pathname.split('/').pop());if(u.searchParams.get('dataCollectionId')==='V2Phase2AuthorityShards')return new Response('{}',{status:404});return new Response(JSON.stringify({dataItem:{id,dataCollectionId:'V2ProviderAcceptance',data:{schemaVersion:1,stateVersion:'initial',stateJson:JSON.stringify(state)}}}));};
  const runtime=await runtimeFor(request),context={identity:'reviewer',operation:'booking-read',requestId:'r1',expiresAt:Date.now()+30000};
  const policy=Object.fromEntries(['selectApprovedConsent','resolvePeriod','resolveAdmin','initializeAcademic','resolveRecoverySnapshot','resolveDeviceSnapshot','resolveAdminSnapshot','resolveCentreAdminSnapshot','projectGrant','resolveVerifiedActivityEvidence','selectWaiter','timerPolicy','observePayment'].map(k=>[k,()=>null]));policy.timerPolicy='student-start';policy.limits={global:20,nickname:3,windowMs:60000,sessionMs:3600000};
  const providers={parentCrypto:{sessionDigest:()=>''},studentCrypto:{hashPin:async()=> 'fixture-hash',verifyPin:async()=>false,sessionDigest:()=>'',sessionToken:()=>'',rateDigest:()=>''}};
@@ -30,4 +30,4 @@ test('missing policy or fabricated authority fails before construction',async()=
  assert.equal(f.calls(),0);
 });
 
-test('default native mode refuses to silently use the old aggregate',async()=>{const f=await fixture();const service=await prepareNativeSharedServices({...f,storageMode:undefined});await assert.rejects(service.store.read(),/CORRUPT_PAGED_HEAD/);});
+test('default native mode refuses to silently use the old aggregate',async()=>{const f=await fixture();const service=await prepareNativeSharedServices({...f,storageMode:undefined});await assert.rejects(service.store.read(),/WIX_NOT_FOUND/);});
