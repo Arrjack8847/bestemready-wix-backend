@@ -63,5 +63,5 @@ export function createNativeWixChallengeMailer({runtime,recipient,crypto,otpStor
  const {profile,clock}=requireQaRuntime(runtime);
  if(profile!==nativeQaProfile)throw Error('NATIVE_QA_NAMESPACE_REQUIRED');
  const budget=createWixEmailBudget({runtime}),mailer=createNativePortalOtpMailer({runtime,recipient,sender,apiKey});
- return createWixOnlyChallengeMailer({recipient,resolvePersistedChallenge:createPersistedOtpResolver({store:otpStore,crypto,clock}),reserveChallenge:budget.reserveChallenge,send:mailer.sendParentCode,requireAuthority:requireLiveAuthority});
+ return createWixOnlyChallengeMailer({recipient,resolvePersistedChallenge:createPersistedOtpResolver({store:otpStore,crypto,clock}),reserveChallenge:budget.reserveChallenge,send:mailer.sendParentCode,requireAuthority:()=>requireLiveAuthority(runtime)});
 }

@@ -39,7 +39,7 @@ export function createWixEmailBudget({runtime}={}){
  async function nativeEligibility(email){
   if(profile!==nativeQaProfile||!validPreviewEmail(email))return false;
   try{
-   requireLiveAuthority();requireNativeEmailCutover();
+   requireLiveAuthority(runtime);requireNativeEmailCutover();
    // A read-only check uses the exact reviewed quota predicates. It grants no
    // reservation; the subsequent durable CAS still decides under concurrency.
    const readOnly={get:store.get,async insert(){return true},async replaceIfVersion(){return true}};
@@ -49,7 +49,7 @@ export function createWixEmailBudget({runtime}={}){
  return Object.freeze({eligible:nativeEligibility,async reserveChallenge(email,challengeId){
   if(profile!==nativeQaProfile||!validPreviewEmail(email)||typeof challengeId!=='string'||! /^[a-f0-9]{32}$/.test(challengeId))return false;
   try{
-   requireLiveAuthority();requireNativeEmailCutover();
+   requireLiveAuthority(runtime);requireNativeEmailCutover();
    // Use the historical one-use claim namespace so earlier handoffs cannot be replayed.
    const tenantDigest=createHmac('sha256',key).update(JSON.stringify(['native-otp-permit-challenge-v1',challengeId])).digest('hex');
    const recordId=profile.prefix+tenantDigest,transport=createWixRestTransport({runtime,recordId,collectionName:collection,tenantDigest});

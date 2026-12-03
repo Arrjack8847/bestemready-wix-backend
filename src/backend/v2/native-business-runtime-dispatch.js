@@ -37,12 +37,10 @@ function parentInput(e){
  const email=body.email.trim().toLowerCase();
  return validPreviewEmail(email)?{email,actor:e.sessionCookie?.slice(cookieName.length+1)??null}:null;
 }
-// The current authority gate throws unconditionally. A later accepted capability
-// must bind independent release evidence, the exact site and protected review
-// origin, with expiry. A truthy flag or transport signature is insufficient.
-function acceptedAuthority(origin,now){
- const authority=requireLiveAuthority();
- if(authority?.site!==site||authority.revision!==revision||authority.origin!==origin||authority.protectedReview!==true||!Number.isSafeInteger(authority.expiresAt)||authority.expiresAt<=now)throw Error('LIVE_AUTHORITY_NOT_ACCEPTED');
+// The capability is scoped to the genuine server-created runtime and request.
+function acceptedAuthority(runtime,envelope,origin,now){
+ const authority=requireLiveAuthority(runtime);
+ if(authority?.site!==site||authority.revision!==revision||authority.origin!==origin||authority.protectedReview!==true||authority.requestSignature!==envelope.signature||!Number.isSafeInteger(authority.expiresAt)||authority.expiresAt<=now)throw Error('LIVE_AUTHORITY_NOT_ACCEPTED');
  return authority;
 }
 export async function dispatchNativeWixBusiness(envelope){
@@ -53,14 +51,13 @@ export async function dispatchNativeWixBusiness(envelope){
   if(!verifyNativeBusinessInvocation({key,envelope,revision,origin}))return {status:403,body:{ok:false,code:'FORBIDDEN'}};
   const reply=(status,result,setCookie=null)=>({status,body:signNativeBusinessResponse({key,envelope,status,result,setCookie}),setCookie});
   const fail=(status,code)=>reply(status,{ok:false,code});
-  let authority;try{authority=acceptedAuthority(origin,Date.now())}catch{return fail(503,'LIVE_AUTHORITY_NOT_ACCEPTED')}
+  let runtime,authority;try{runtime=await prepareNativeWixBusinessRuntime({envelope});authority=acceptedAuthority(runtime,envelope,origin,Date.now())}catch{return fail(503,'LIVE_AUTHORITY_NOT_ACCEPTED')}
   const student=studentSessionOperation(envelope.operation);
   if(!student&&!parentOps.has(envelope.operation))return fail(503,'POLICY_PENDING');
   const input=student?nativeStudentInput(envelope):parentInput(envelope);if(!input)return fail(400,'INVALID_INPUT');
   if(envelope.operation==='parent/otp/request'){try{requireNativeEmailCutover()}catch{return fail(503,'EMAIL_QUOTA_CUTOVER_NOT_ACCEPTED')}}
   // Site-local and REST witnesses and key-bound anchor must be verified using
   // the business invocation protocol before any QA storage access.
-  const runtime=await prepareNativeWixBusinessRuntime({envelope});
   const {clock,shardKey,profile}=requireQaRuntime(runtime);
   const subject=student?['native-student-session-scope-v1',input.nickname?'nickname':'session',input.nickname??input.actor??'anonymous']:['native-parent-session-scope-v1',input.email===null?'session':'challenge',input.email??input.actor??'anonymous'];
   const scope=createHmac('sha256',Buffer.from(shardKey,'hex')).update(JSON.stringify(subject)).digest('hex');
@@ -68,7 +65,7 @@ export async function dispatchNativeWixBusiness(envelope){
   const reservation=await ledger.reserve({envelope,identity:scope});
   if(reservation.status==='recovered'){
    const recovered=reservation.result;
-   if(acceptedAuthority(origin,Date.now()).expiresAt<=Date.now())return fail(503,'LIVE_AUTHORITY_NOT_ACCEPTED');
+   if(acceptedAuthority(runtime,envelope,origin,Date.now()).expiresAt<=Date.now())return fail(503,'LIVE_AUTHORITY_NOT_ACCEPTED');
    return reply(recovered.status,recovered.result,recovered.setCookie);
   }
   if(reservation.status!=='reserved')return reservation.status==='conflict'?fail(409,'CONFLICT'):reservation.status==='denied'?fail(403,'FORBIDDEN'):fail(503,'RECONCILIATION_REQUIRED');
@@ -76,7 +73,7 @@ export async function dispatchNativeWixBusiness(envelope){
   if(expiresAt<=admittedAt)return fail(503,'RECONCILIATION_REQUIRED');
   const context=Object.freeze({identity:scope,operation:envelope.operation.replaceAll('/','-'),requestId:envelope.requestId,expiresAt});
   const active=now=>{
-   try{return now>=admittedAt&&now<expiresAt&&acceptedAuthority(origin,now).expiresAt>=expiresAt&&verifyNativeBusinessInvocation({key,envelope,revision,origin,now})}catch{return false}
+   try{return now>=admittedAt&&now<expiresAt&&acceptedAuthority(runtime,envelope,origin,now).expiresAt>=expiresAt&&verifyNativeBusinessInvocation({key,envelope,revision,origin,now})}catch{return false}
   };
   const resolveAdmission=({context:bound,now,signal})=>!signal?.aborted&&active(now)&&['identity','operation','requestId','expiresAt'].every(k=>bound[k]===context[k])?{...context,allowed:true}:null;
   const policy={resolveAuthorizationWindow:({now,signal})=>!signal?.aborted&&active(now)?{notBefore:admittedAt,notAfter:expiresAt}:null};

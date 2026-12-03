@@ -22,7 +22,7 @@ export async function prepareNativeProviders({runtime,getSecretValue,selectRecip
   if(profile.id==='legacy-fixture'||!['otp/request','otp/verify'].includes(action)||typeof rawEmail!=='string'||!otpStore)return null;
   const email=rawEmail.trim().toLowerCase();
   if(!validPreviewEmail(email)||await selectRecipient(userRequest,email,action)!==true)return null;
-  requireLiveAuthority();
+  requireLiveAuthority(runtime);
   const sending=action==='otp/request',budget=createWixEmailBudget({runtime});
   if(sending&&!await budget.eligible(email))return null;
   const mailer=sending?createNativeWixChallengeMailer({runtime,recipient:email,crypto:parentCrypto,otpStore,sender,apiKey}):null;

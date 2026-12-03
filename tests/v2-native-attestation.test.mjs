@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {openAttestedNativeQaRuntime,verifyNativeSiteContext} from '../src/backend/v2/wix-native-attestation.js';
 import {witnessId,witnessData} from '../src/backend/v2/wix-native-site-witness.js';
 import {nativeQaProfile as p,namespaceAnchorId as id} from '../src/backend/v2/wix-qa-namespace.js';
-import {namespaceBinding,requireQaRuntime,requireLiveAuthority} from '../src/backend/v2/wix-qa-runtime.js';
+import {namespaceBinding,requireQaRuntime,requireLiveAuthority,bindLiveBusinessAuthority,businessApprovalId} from '../src/backend/v2/wix-qa-runtime.js';
 import {createNativeBusinessInvocation} from '../src/backend/v2/native-business-invocation.js';
 import {createBootstrapChallenge} from '../src/backend/v2/cloud-bootstrap-wire.js';
 const k=n=>Array.from({length:32},(_,i)=>(i+n).toString(16).padStart(2,'0')).join('');
@@ -36,4 +36,30 @@ test('business invocation attests same site and anchor without granting live aut
  const f=setup();const invocation=createNativeBusinessInvocation({key,revision,origin,method:'POST',operation:'parent/status',requestId:'fixture-1',payload:{body:{}},now});
  const runtime=await openAttestedNativeQaRuntime({...f.options,envelope:invocation,purpose:'business-invocation'});assert.equal(requireQaRuntime(runtime).profile,p);assert.equal(f.reads.length,4);assert.throws(()=>requireLiveAuthority(),/LIVE_AUTHORITY_NOT_ACCEPTED/);
  const g=setup();await assert.rejects(openAttestedNativeQaRuntime({...g.options,envelope:invocation}),/NATIVE_CHALLENGE_DENIED/);await assert.rejects(openAttestedNativeQaRuntime({...g.options,purpose:'business-invocation'}),/NATIVE_CHALLENGE_DENIED/);assert.equal(g.reads.length,0);
+});
+
+test('runtime authority requires independent exact acceptance and published revision; expires with invocation',async()=>{
+ const f=setup();let at=now;
+ const origin='http://localhost:8000';
+ const invocation=createNativeBusinessInvocation({key,revision,origin,method:'POST',operation:'parent/status',requestId:'fixture-authority',payload:{body:{}},now});
+ const request=async(url,init)=>{
+  if(url.endsWith('/v2CloudHealth'))return new Response(JSON.stringify({site:witnessSite,revision,authority:'LIVE_AUTHORITY_NOT_ACCEPTED'}),{headers:{'cache-control':'no-store'}});
+  return f.options.request(url,init);
+ };
+ const witnessSite='09d613aa-3a95-42ff-9ee3-2aa0c706c447';
+ const runtime=await openAttestedNativeQaRuntime({...f.options,envelope:invocation,purpose:'business-invocation',getSecretValue:async n=>({value:n==='V2_REVIEW_ORIGIN'?origin:secrets[n]}),request,clock:()=>at});
+ const input={runtime,envelope:invocation,key,origin,revision,readNativeItem:f.options.readNativeItem,keyBinding:anchor.keyBinding};
+ await assert.rejects(bindLiveBusinessAuthority(input),/LIVE_AUTHORITY_NOT_ACCEPTED/);
+ const stateJson=JSON.stringify({kind:'independently-accepted-business-review-v1',site:witnessSite,namespace:p.id,revision,origin,scope:'isolated-wix-review',approvedAt:now-1000,expiresAt:now+60000,evidenceDigest:'d'.repeat(64)});
+ const row={schemaVersion:1,namespace:p.id,keyBinding:anchor.keyBinding,stateVersion:'fixture-approved',stateJson};
+ f.local.set(businessApprovalId,row);
+ await assert.rejects(bindLiveBusinessAuthority(input),/LIVE_AUTHORITY_NOT_ACCEPTED/);
+ f.rest.set(businessApprovalId,{...row,stateVersion:'mismatch'});
+ await assert.rejects(bindLiveBusinessAuthority(input),/LIVE_AUTHORITY_NOT_ACCEPTED/);
+ f.rest.set(businessApprovalId,row);
+ const result=await bindLiveBusinessAuthority(input);
+ assert.equal(result.requestSignature,invocation.signature);assert.equal(requireLiveAuthority(runtime),result);
+ assert.throws(()=>requireLiveAuthority(),/LIVE_AUTHORITY_NOT_ACCEPTED/);
+ assert.throws(()=>requireLiveAuthority({}),/LIVE_AUTHORITY_NOT_ACCEPTED/);
+ at=now+30000;assert.throws(()=>requireLiveAuthority(runtime),/LIVE_AUTHORITY_NOT_ACCEPTED/);
 });
