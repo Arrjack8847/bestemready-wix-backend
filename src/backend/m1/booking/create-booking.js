@@ -1,3 +1,4 @@
+import {withBookingNotice} from "./booking-notices.js";
 // B2: same canonical aggregate, one CAS for booking and replay receipt. No new payment.
 import {createHash,randomUUID} from "node:crypto";
 import {createSchedulingRepository} from "./repository.js";
@@ -50,7 +51,7 @@ export async function createParentBooking({input,db,crypto,clock,parentId,studen
    if(finalEligibility.deposit!=="clear")return reply(403,"DEPOSIT_REQUIRED");
    const finalConflict=bookingConflict(s,target,studentId,at);if(finalConflict)return reply(409,finalConflict);
    const b={...target,bookingId:randomUUID(),childId:studentId,parentId,revision:randomUUID(),bookingStatus:"booked",createdAt:at,updatedAt:at};
-   const result=await repo.compareAndSet(snap.version,{...s,bookings:[...s.bookings,b],commands:[...(s.commands??[]),{key,fingerprint,bookingId:b.bookingId,at}]});
+   const result=await repo.compareAndSet(snap.version,withBookingNotice({...s,bookings:[...s.bookings,b],commands:[...(s.commands??[]),{key,fingerprint,bookingId:b.bookingId,at}]},"booking-confirmed",b,at));
    if(result.status==="conflict")continue;
    const confirmed=await replay((await repo.read()).state);
    return confirmed??reply(409,"COMMIT_UNCONFIRMED");

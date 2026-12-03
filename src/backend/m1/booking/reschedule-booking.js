@@ -1,3 +1,4 @@
+import {withBookingNotice} from "./booking-notices.js";
 // B6: cancel the original and create its replacement in ONE canonical CAS.
 import {createHash,randomUUID} from "node:crypto";
 import {createSchedulingRepository} from "./repository.js";
@@ -48,7 +49,7 @@ export async function rescheduleParentBooking({input,db,crypto,clock,parentId,st
    const proposed={...s,bookings:s.bookings.map(b=>b.bookingId===old.bookingId?cancelled:b)};
    const conflict=bookingConflict(proposed,target,studentId,at);if(conflict)return reply(409,conflict);
    const b={...target,bookingId:randomUUID(),childId:studentId,parentId,revision:randomUUID(),bookingStatus:"booked",createdAt:at,updatedAt:at};
-   const result=await repo.compareAndSet(snap.version,{...proposed,bookings:[...proposed.bookings,b],commands:[...(s.commands??[]),{key,fingerprint,bookingId:b.bookingId,at}]});
+   const result=await repo.compareAndSet(snap.version,withBookingNotice({...proposed,bookings:[...proposed.bookings,b],commands:[...(s.commands??[]),{key,fingerprint,bookingId:b.bookingId,at}]},"booking-rescheduled",b,at));
    if(result.status==="conflict")continue;
    return await replay((await repo.read()).state)??reply(409,"COMMIT_UNCONFIRMED");
   }

@@ -1,3 +1,4 @@
+import {readBookingHistory,processBookingReminders} from "./booking/booking-notices.js";
 import {dispatchWaitlist,advanceWaitlist} from "./booking/waitlist.js";
 import {rescheduleParentBooking} from "./booking/reschedule-booking.js";
 import {cancelParentBooking} from "./booking/cancel-booking.js";
@@ -40,7 +41,8 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
   const reschedule=input?.action==="parent-booking-reschedule";
   const waitlist=["parent-waitlist-view","parent-waitlist-join","parent-waitlist-accept","parent-waitlist-decline"].includes(input?.action);
   const upcoming=input?.action==="parent-booking-upcoming";
-  const history=input?.action==="parent-membership-history"||availability||booking||upcoming||cancellation||reschedule||waitlist;
+  const bookingHistory=input?.action==="parent-booking-history";
+  const history=input?.action==="parent-membership-history"||availability||booking||upcoming||cancellation||reschedule||waitlist||bookingHistory;
   if(history&&!booking&&!cancellation&&!reschedule&&!waitlist&&!exact(input,["action"]))return reply(400,"INVALID_INPUT");
   const renewal=["parent-renewal-status","parent-renewal-create","parent-renewal-verify"].includes(input?.action);
   const details=input?.action==="parent-student-details";
@@ -76,7 +78,8 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    if(m.parentId!==parentId||m.reference!==p.reference||m.paymentId!==p.paymentId||m.providerId!==p.providerId)return reply(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
    const account=await db.get("M1StudentAccounts",m.accountId);
    if(account?.studentId!==studentId||account.accountStatus!=="preview-test")return reply(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
-   if(upcoming){const bookings=await readUpcomingBookings({db,clock,studentId,accountId:m.accountId,parentId});if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");return reply(200,"UPCOMING_BOOKINGS",{bookings});}
+   if(bookingHistory){const result=await readBookingHistory({db,clock,studentId,accountId:m.accountId,parentId});if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");return reply(200,"BOOKING_HISTORY",{history:result});}
+   if(upcoming){try{await processBookingReminders({db,clock});}catch{}const bookings=await readUpcomingBookings({db,clock,studentId,accountId:m.accountId,parentId});if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");return reply(200,"UPCOMING_BOOKINGS",{bookings});}
    if(waitlist)return await dispatchWaitlist({input,db,crypto,clock,parentId,studentId,accountId:m.accountId,authority});
    if(reschedule||cancellation){
     const result=await (reschedule?rescheduleParentBooking:cancelParentBooking)({input,db,crypto,clock,parentId,studentId,accountId:m.accountId,authority});

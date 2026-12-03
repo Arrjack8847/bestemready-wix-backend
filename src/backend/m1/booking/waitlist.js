@@ -113,7 +113,7 @@ export async function dispatchWaitlist(args){
      if(!await authorized())return reply(401,"NOT_AUTHORIZED");
      const at=clock.now();if(at<now||at>=w.expiresAt||!canBookSlot(w,at))return reply(409,"OFFER_CLOSED");
      if(capacity(s,w)>POLICY.capacityPerActivity||s.bookings.some(b=>b.bookingId===w.id))return reply(409,"COMMIT_UNCONFIRMED");
-     w.status="accepted";s.bookings.push({bookingId:w.id,childId:studentId,parentId,day:w.day,activity:w.activity,startAt:w.startAt,endAt:w.endAt,bookingStatus:"booked",revision:randomUUID(),createdAt:at,updatedAt:at});status="ACCEPTED";
+     w.status="accepted";s.bookings.push({bookingId:w.id,childId:studentId,parentId,day:w.day,activity:w.activity,startAt:w.startAt,endAt:w.endAt,bookingStatus:"booked",revision:randomUUID(),createdAt:at,updatedAt:at});status="ACCEPTED";queueNotice(a,"waitlist-accepted",w,w.id,at);
     }
    }
    if(!await authorized())return reply(401,"NOT_AUTHORIZED");

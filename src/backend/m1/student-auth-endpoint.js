@@ -57,14 +57,14 @@ export async function studentAuthPost(req){
    const result=await dispatchParentConsent({input,token:authorization.slice(7),db,crypto,clock});
    return reply(origin,result.http,result.body);
   }
-  if(['parent-checkout-create','parent-checkout-status','parent-payment-verify','parent-student-details','parent-student-enroll','parent-renewal-status','parent-renewal-create','parent-renewal-verify','parent-membership-history','parent-booking-availability','parent-booking-create','parent-booking-upcoming','parent-booking-cancel','parent-booking-reschedule','parent-waitlist-view','parent-waitlist-join','parent-waitlist-accept','parent-waitlist-decline'].includes(input?.action)){
+  if(['parent-checkout-create','parent-checkout-status','parent-payment-verify','parent-student-details','parent-student-enroll','parent-renewal-status','parent-renewal-create','parent-renewal-verify','parent-membership-history','parent-booking-availability','parent-booking-create','parent-booking-upcoming','parent-booking-cancel','parent-booking-reschedule','parent-waitlist-view','parent-waitlist-join','parent-waitlist-accept','parent-waitlist-decline','parent-booking-history'].includes(input?.action)){
    if(req.query?.rc!=='test-site'||proofToken)return bad(403,'SIGN_IN_REFUSED');
    const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',WIX_DEV_DATA_API_KEY:await secret('DEV_DATA_API_KEY'),PARENT_AUTH_SECRET:await secret('PARENT_AUTH_SECRET')};
    const db=createWixStore(env,request),crypto=createAuthCrypto(env),clock={now:()=>Date.now()};
    const result=await dispatchParentCheckout({input,token:authorization.slice(7),db,crypto,clock,providerFor:async()=>createSandboxMembershipRequest({apiKey:await secret('HITPAY_SANDBOX_API_KEY'),request}),lookupFor:async()=>createSandboxPaymentLookup({apiKey:await secret('HITPAY_SANDBOX_API_KEY'),merchant:await secret('HITPAY_BUSINESS_ID'),request}),studentCryptoFor:async()=>createStudentAuthCrypto({...env,STUDENT_AUTH_SECRET:await secret('STUDENT_AUTH_SECRET')})});
    return reply(origin,result.http,result.body);
   }
-  if(['register','nickname-login','nickname-status','nickname-logout','nickname-progress-read','nickname-course-select','nickname-progress-save','nickname-quiz-start','nickname-quiz-submit','nickname-membership-status','nickname-membership-history','nickname-booking-availability','nickname-booking-upcoming'].includes(input?.action)){
+  if(['register','nickname-login','nickname-status','nickname-logout','nickname-progress-read','nickname-course-select','nickname-progress-save','nickname-quiz-start','nickname-quiz-submit','nickname-membership-status','nickname-membership-history','nickname-booking-availability','nickname-booking-upcoming','nickname-booking-history'].includes(input?.action)){
    // S1 does not require Resend or a parent proof. Only the deployed QA candidate is intended for use.
    if(req.query?.rc!=='test-site')return bad(403,'SIGN_IN_REFUSED');
    const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',WIX_DEV_DATA_API_KEY:await secret('DEV_DATA_API_KEY'),STUDENT_AUTH_SECRET:await secret('STUDENT_AUTH_SECRET')};

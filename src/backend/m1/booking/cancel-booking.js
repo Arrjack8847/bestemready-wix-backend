@@ -1,3 +1,4 @@
+import {withBookingNotice} from "./booking-notices.js";
 // B5: release capacity and retain cancellation/replay evidence in the canonical CAS aggregate.
 import {createHash,randomUUID} from "node:crypto";
 import {createSchedulingRepository} from "./repository.js";
@@ -37,7 +38,7 @@ export async function cancelParentBooking({input,db,clock,parentId,studentId,acc
    if(!await owns())return reply(401,"NOT_AUTHORIZED");
    const at=clock.now();if(at<now||!canCancel(b.startAt,at))return reply(409,"CANCELLATION_CLOSED");
    const next={...b,bookingStatus:"cancelled",revision:randomUUID(),updatedAt:at};
-   const result=await repo.compareAndSet(snap.version,{...s,bookings:s.bookings.map(x=>x.bookingId===b.bookingId?next:x),commands:[...(s.commands??[]),{key,fingerprint,bookingId:b.bookingId,at}]});
+   const result=await repo.compareAndSet(snap.version,withBookingNotice({...s,bookings:s.bookings.map(x=>x.bookingId===b.bookingId?next:x),commands:[...(s.commands??[]),{key,fingerprint,bookingId:b.bookingId,at}]},"booking-cancelled",next,at));
    if(result.status==="conflict")continue;
    return await replay((await repo.read()).state)??reply(409,"COMMIT_UNCONFIRMED");
   }
