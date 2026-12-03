@@ -1,5 +1,5 @@
 import {sandboxCheckoutUrl} from "./parent-membership-checkout.js";
-import {validateEnrollmentPayment,createSandboxPaymentLookup,enrollmentMerchantConfirmed} from "./parent-payment-verification.js";
+import {validateEnrollmentPayment,createSandboxPaymentLookup,enrollmentMerchantConfirmed,terminalUnpaidHistory} from "./parent-payment-verification.js";
 import {createQaAdminAuth} from "./qa-admin-auth.js";
 import {adminReport} from "./admin-reports.js";
 import {adminActivity} from "./admin-activity.js";
@@ -150,7 +150,7 @@ async function diagnoseSandboxCheckout({secret,request,reference}){
  try{detail=await r.json();}catch{return out('DETAIL_FORMAT_ERROR',detailCode);}
  if(detail?.id!==providerId||detail.reference_number!==reference||!/^360(?:\.0{1,2})?$/.test(String(detail.amount))||String(detail.currency).toUpperCase()!=='MYR')return out('DETAIL_MISMATCH',detailCode);
  let observation={merchant,provider:detail};
- if(!enrollmentMerchantConfirmed(observation)){
+ if(!enrollmentMerchantConfirmed(observation)||(['expired','canceled'].includes(detail.status)&&detail.payments==null)){
   try{observation=await createSandboxPaymentLookup({apiKey:key,merchant,request})(providerId);}catch{return out('MERCHANT_UNCONFIRMED',detailCode);}
  }
  if(!enrollmentMerchantConfirmed(observation))return out('MERCHANT_UNCONFIRMED',detailCode);
@@ -158,7 +158,7 @@ async function diagnoseSandboxCheckout({secret,request,reference}){
  if(detail?.id!==providerId||detail.reference_number!==reference||!/^360(?:\.0{1,2})?$/.test(String(detail.amount))||String(detail.currency).toUpperCase()!=='MYR')return out('DETAIL_MISMATCH',detailCode);
  if(['expired','failed','canceled','inactive'].includes(detail.status)){
   const terminal=detail.status.toUpperCase();
-  const history=!Array.isArray(detail.payments)?'HISTORY_UNCONFIRMED':detail.payments.length?'HISTORY_NONEMPTY':'UNPAID_CONFIRMED';
+  const history=Array.isArray(detail.payments)&&detail.payments.length?'HISTORY_NONEMPTY':Array.isArray(detail.payments)||terminalUnpaidHistory(observation)?'UNPAID_CONFIRMED':'HISTORY_UNCONFIRMED';
   return out('CHECKOUT_'+terminal+'_'+history,detailCode);
  }
  if(!sandboxCheckoutUrl(detail.url))return out('CHECKOUT_URL_UNCONFIRMED',detailCode);
