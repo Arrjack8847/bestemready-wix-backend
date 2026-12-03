@@ -17,5 +17,6 @@ export function validateExtensions(s){
  const t=slot(b.day,(e.previousEnd-dayStart(b.day))/HOUR,"robotics");if(t.endAt<e.endsAt)throw Error("INVALID_EXTENSION_SLOT");
  if(s.bookings.some(x=>x.childId===b.childId&&x.bookingStatus!=="cancelled"&&x.startAt<t.endAt&&t.startAt<x.endAt))throw Error("EXTENSION_OVERLAP");
  }
- const slots=reservedExtensionSlots(s);if(slots.some((x,i)=>slots.slice(0,i).some(y=>x.childId===y.childId&&x.startAt<y.endAt&&y.startAt<x.endAt)))throw Error("EXTENSION_OVERLAP");
+ const slots=reservedExtensionSlots(s),counts=new Map();for(const x of [...s.bookings.filter(b=>b.activity==="robotics"&&b.bookingStatus!=="cancelled"),...slots,...(s.n4?.waitlist??[]).filter(w=>w.activity==="robotics"&&w.status==="offered")]){const n=(counts.get(x.startAt)??0)+1;if(n>5)throw Error("EXTENSION_CAPACITY");counts.set(x.startAt,n);}
+ if(slots.some((x,i)=>slots.slice(0,i).some(y=>x.childId===y.childId&&x.startAt<y.endAt&&y.startAt<x.endAt)))throw Error("EXTENSION_OVERLAP");
 }
