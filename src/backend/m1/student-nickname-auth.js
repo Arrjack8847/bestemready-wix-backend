@@ -1,3 +1,4 @@
+import {studentBadges} from "./achievement-badges.js";
 import {studentXP} from "./experience-points.js";
 import {studentRecommendations} from "./learning-recommendations.js";
 import {studentAnalytics} from "./performance-analytics.js";
@@ -90,6 +91,9 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
     if(!decision.ok){refusal=reply(decision.status==="INVALID_INPUT"?400:decision.status==="PROGRESSION_UNAVAILABLE"||decision.status==="PROGRESSION_CHANGED"?503:403,decision.status);return null;}
     const fresh=await resolveActive();return fresh?.studentId===actor.studentId?fresh:null;
    };
+   if(input?.action==="nickname-badges"){
+    const result=await studentBadges({input,db,clock,resolveStudent});return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="INVALID_INPUT"?400:503,body:result};
+   }
    if(input?.action==="nickname-xp"){
     const result=await studentXP({input,db,clock,resolveStudent});return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="INVALID_INPUT"?400:503,body:result};
    }

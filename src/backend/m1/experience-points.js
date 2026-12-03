@@ -5,7 +5,7 @@ export const XP_POLICY=Object.freeze({quiz:10,practical:30,final:100});
 const fail=status=>({ok:false,status});
 const exact=(x,k)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(v=>Object.hasOwn(x,v));
 const actorOK=a=>a?.role==="student"&&a.environment==="private-preview"&&/^qa-j2-[a-f0-9]{64}$/.test(a.studentId??"");
-export function projectXP(p,f,g,now){
+export function achievementEvents(p,f,g,now){
  if(!Number.isSafeInteger(now)||now<=0||p.course!=="robot")throw Error("INVALID_XP");
  const awards=new Map();
  const add=(kind,key,projectId,level,at)=>{
@@ -16,7 +16,10 @@ export function projectXP(p,f,g,now){
  for(const q of p.quizResults)if(q.verification==="server-verified"&&q.status==="passed"&&q.score>=4&&q.total===5)add("quiz",q.projectId,q.projectId,null,q.submittedAt);
  for(const x of g.attempts)if(x.status==="passed")add("practical",x.projectId,x.projectId,null,x.gradedAt);
  for(const x of f.attempts)if(x.status==="passed")add("final",x.level,x.projectId,x.level,x.gradedAt);
- const events=[...awards.values()].sort((a,b)=>b.at-a.at||a.kind.localeCompare(b.kind)||a.projectId.localeCompare(b.projectId)||((a.level??0)-(b.level??0)));
+ return [...awards.values()].sort((a,b)=>b.at-a.at||a.kind.localeCompare(b.kind)||a.projectId.localeCompare(b.projectId)||((a.level??0)-(b.level??0)));
+}
+export function projectXP(p,f,g,now){
+ const events=achievementEvents(p,f,g,now);
  const breakdown=Object.keys(XP_POLICY).map(kind=>({kind,count:events.filter(x=>x.kind===kind).length,xpPerAchievement:XP_POLICY[kind],xp:events.filter(x=>x.kind===kind).length*XP_POLICY[kind]}));
  return {policy:"verified-achievements-v1",observedAt:now,totalXP:breakdown.reduce((n,x)=>n+x.xp,0),achievementCount:events.length,breakdown,recent:events.slice(0,10)};
 }
