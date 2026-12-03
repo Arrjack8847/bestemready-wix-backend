@@ -33,3 +33,12 @@ test('logout revokes session before clearing it',async()=>{
  const r=await dispatchNativeParentSession({envelope:e,services});
  assert.equal(r.status,200);assert.equal(active.size,0);assert.equal(r.setCookie,'__Host-bsr-v2-parent-proof=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict');
 });
+
+test('controlled verification returns parent session in cookie only',async()=>{
+ const {services,session}=fixture();const r=await dispatchNativeParentSession({envelope:envelope('parent/otp/verify',{email:'fixture@example.com',code:'000000'}),services});
+ assert.equal(r.status,200);assert.equal(r.result.value.status,'VERIFIED');assert.equal(r.setCookie,'__Host-bsr-v2-parent-proof='+session+'; Max-Age=300; Path=/; Secure; HttpOnly; SameSite=Strict');assert.equal(JSON.stringify(r.result).includes(session),false);
+});
+test('unconfirmed session write fails closed',async()=>{
+ const {services,active}=fixture();services.store.read=async()=>{throw Error('unconfirmed')};
+ const r=await dispatchNativeParentSession({envelope:envelope('parent/otp/verify',{email:'fixture@example.com',code:'000000'}),services});assert.equal(r.status,503);assert.equal(r.setCookie,null);assert.equal(active.size,0);
+});
