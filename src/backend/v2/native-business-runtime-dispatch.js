@@ -13,6 +13,7 @@ import {signNativeBusinessResponse} from './native-business-response.js';
 import {dispatchNativeParentSession} from './native-parent-session-dispatch.js';
 import {createNativeInvocationLedger} from './wix-native-invocation-ledger.js';
 import {validPreviewEmail} from './secure-auth-transport.js';
+import {requireNativeEmailCutover} from './wix-email-budget.js';
 import {site} from './cloud-probe-protocol.js';
 const getSecretValue=elevate(secrets.getSecretValue);
 const allowed=new Set(['parent/otp/request','parent/otp/verify','parent/status','parent/logout']);
@@ -49,6 +50,7 @@ export async function dispatchNativeWixBusiness(envelope){
   let authority;try{authority=acceptedAuthority(origin,Date.now())}catch{return fail(503,'LIVE_AUTHORITY_NOT_ACCEPTED')}
   if(!allowed.has(envelope.operation))return fail(503,'POLICY_PENDING');
   const input=parentInput(envelope);if(!input)return fail(400,'INVALID_INPUT');
+  if(envelope.operation==='parent/otp/request'){try{requireNativeEmailCutover()}catch{return fail(503,'EMAIL_QUOTA_CUTOVER_NOT_ACCEPTED')}}
   // Site-local and REST witnesses and key-bound anchor must be verified using
   // the business invocation protocol before any QA storage access.
   const runtime=await prepareNativeWixBusinessRuntime({envelope});
