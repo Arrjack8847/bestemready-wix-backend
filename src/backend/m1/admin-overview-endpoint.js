@@ -143,7 +143,11 @@ async function diagnoseSandboxCheckout({secret,request,reference}){
  if(!enrollmentMerchantConfirmed(observation))return out('MERCHANT_UNCONFIRMED',detailCode);
  detail=observation.provider;
  if(detail?.id!==providerId||detail.reference_number!==reference||!/^360(?:\.0{1,2})?$/.test(String(detail.amount))||String(detail.currency).toUpperCase()!=='MYR')return out('DETAIL_MISMATCH',detailCode);
- if(['expired','failed','canceled','inactive'].includes(detail.status))return out('CHECKOUT_TERMINAL',detailCode);
+ if(['expired','failed','canceled','inactive'].includes(detail.status)){
+  const terminal=detail.status.toUpperCase();
+  const history=!Array.isArray(detail.payments)?'HISTORY_UNCONFIRMED':detail.payments.length?'HISTORY_NONEMPTY':'UNPAID_CONFIRMED';
+  return out('CHECKOUT_'+terminal+'_'+history,detailCode);
+ }
  if(!sandboxCheckoutUrl(detail.url))return out('CHECKOUT_URL_UNCONFIRMED',detailCode);
  if(detail.allow_repeated_payments!==false)return out('REPEAT_SETTING_UNCONFIRMED',detailCode);
  const v=validateEnrollmentPayment({reference,providerId},observation);
