@@ -1,3 +1,4 @@
+import {readFinalLedger,finalPasses} from "./final-assessment-ledger.js";
 // L1: derive sequential level readiness from canonical progress, not browser percentages.
 // The approved final-build rule is preserved. L3 must bind real verified final evidence.
 import {catalog} from "./student-progress-catalog.js";
@@ -28,10 +29,9 @@ export function projectLevelProgress(progress,{verifiedFinalLevels=[]}={}){
 export async function readLevelProgress({db,resolveStudent}){
  try{
   const actor=await resolveStudent();if(actor?.role!=="student"||actor.environment!=="private-preview"||!/^qa-j2-[a-f0-9]{64}$/.test(actor.studentId??""))return {ok:false,status:"STUDENT_AUTH_REQUIRED"};
-  const id="m1-"+actor.studentId+"-robot",row=await db.get(PROGRESS_COLLECTION,id),progress=view(row,actor.studentId,"robot"),fresh=await db.get(PROGRESS_COLLECTION,id),again=await resolveStudent();
+  const id="m1-"+actor.studentId+"-robot",row=await db.get(PROGRESS_COLLECTION,id),progress=view(row,actor.studentId,"robot"),finals=await readFinalLedger(db,actor.studentId),fresh=await db.get(PROGRESS_COLLECTION,id),again=await resolveStudent();
   if(again?.studentId!==actor.studentId||again.role!==actor.role||again.environment!==actor.environment)return {ok:false,status:"STUDENT_AUTH_REQUIRED"};
-  if((row?.stateVersion??null)!==(fresh?.stateVersion??null)||JSON.stringify(view(fresh,actor.studentId,"robot"))!==JSON.stringify(progress))return {ok:false,status:"PROGRESSION_CHANGED"};
-  // No final grades are currently committed in M1. Never synthesize them from self-reported work.
-  return {ok:true,status:"LEVEL_PROGRESS",progression:projectLevelProgress(progress)};
+  if((await readFinalLedger(db,actor.studentId)).version!==finals.version||(row?.stateVersion??null)!==(fresh?.stateVersion??null)||JSON.stringify(view(fresh,actor.studentId,"robot"))!==JSON.stringify(progress))return {ok:false,status:"PROGRESSION_CHANGED"};
+  return {ok:true,status:"LEVEL_PROGRESS",progression:projectLevelProgress(progress,{verifiedFinalLevels:finalPasses(finals)})};
  }catch{return {ok:false,status:"PROGRESSION_UNAVAILABLE"};}
 }

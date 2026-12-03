@@ -1,0 +1,20 @@
+import {test} from "node:test";import assert from "node:assert/strict";import {catalog} from "../src/backend/m1/student-progress-catalog.js";import {getQuizBank} from "../src/backend/m1/quiz-bank-data.js";import {studentFinalAssessment,dispatchAdminFinal} from "../src/backend/m1/final-assessment.js";import {readLevelProgress} from "../src/backend/m1/level-progression.js";import {readProjectAccess} from "../src/backend/m1/project-access.js";import {nicknameRecordId} from "../src/backend/m1/student-registration.js";
+test("L3 verified staff grade advances level, no student self-award; replay and identity isolation",async()=>{
+ const rows=new Map(),studentId="qa-j2-"+"a".repeat(64),accountId=nicknameRecordId("finalstudent"),now=Date.parse("2026-12-04T10:00:00+08:00");let at=now;const clock={now:()=>at},actor={role:"student",environment:"private-preview",studentId},resolveStudent=async()=>actor,staff={staffId:"staff-final-grader",version:"v",permissions:["schedule:attendance"]};
+ const db={get:async(c,k)=>structuredClone(rows.get(c+"/"+k)??null),insert:async(c,k,v)=>{const key=c+"/"+k;if(rows.has(key))return false;rows.set(key,structuredClone(v));return true;},replaceIfVersion:async(c,k,v,n)=>{const key=c+"/"+k;if(rows.get(key)?.stateVersion!==v)return false;rows.set(key,structuredClone(n));return true;}};
+ rows.set("M1StudentAccounts/"+accountId,{studentId,nickname:"FinalStudent",nicknameKey:"finalstudent",accountStatus:"preview-test",registeredAt:now-1000,stateVersion:"a".repeat(32)});
+ const l=catalog.learning.filter(x=>!/^level-[2-6]-/.test(x)),b=catalog.building.filter(x=>!/^level-[2-6]-/.test(x));
+ rows.set("M1StudentProgress/m1-"+studentId+"-robot",{studentId,course:"robot",schemaVersion:1,stateVersion:"b".repeat(32),completedLessonIds:l,completedProjectIds:b,currentLessonId:"",quizResults:l.filter(getQuizBank).map((projectId,i)=>({projectId,attemptId:"00000000-0000-4000-8000-"+String(i).padStart(12,"0"),score:4,total:5,scorePercent:80,status:"passed",verification:"server-verified",answerDigest:"c".repeat(64),submittedAt:now-1000}))});
+ const args={db,clock,resolveStudent,resolveActive:resolveStudent,learningStatus:async()=>({status:"LEARNING_RUNNING",endsAt:now+3600000}),pick:()=>0},cmd=(action,extra={})=>studentFinalAssessment({...args,input:{action,level:1,...extra}});
+ assert.equal((await readLevelProgress({db,resolveStudent})).progression.currentLevel,1);
+ const first=await cmd("nickname-final-start");assert.equal(first.attempt.status,"started");assert.equal((await cmd("nickname-final-start")).attempt.attemptId,first.attempt.attemptId);
+ assert.equal((await cmd("nickname-final-submit",{attemptId:first.attempt.attemptId,passed:true})).status,"INVALID_INPUT");
+ const grade={action:"grade-final",accountId,attemptId:first.attempt.attemptId,checks:[true,true,true,false]},admin={db,clock,resolveStaff:async()=>staff,input:grade};
+ assert.equal((await dispatchAdminFinal(admin)).status,"FINAL_NOT_SUBMITTED");
+ at+=60000;assert.equal((await cmd("nickname-final-submit",{attemptId:first.attempt.attemptId})).attempt.status,"submitted");
+ assert.equal((await readLevelProgress({db,resolveStudent})).progression.currentLevel,1);
+ assert.equal((await dispatchAdminFinal({...admin,resolveStaff:async()=>({...staff,permissions:[]})})).status,"ADMIN_ACCESS_REQUIRED");
+ assert.equal((await dispatchAdminFinal(admin)).attempt.status,"passed");assert.equal((await dispatchAdminFinal(admin)).attempt.status,"passed");
+ assert.equal((await readLevelProgress({db,resolveStudent})).progression.currentLevel,2);assert.equal((await readProjectAccess({db,actor,target:{kind:"level",level:2}})).ok,true);
+ assert.equal((await studentFinalAssessment({...args,resolveStudent:async()=>null,input:{action:"nickname-final-status",level:1}})).status,"STUDENT_AUTH_REQUIRED");
+});
