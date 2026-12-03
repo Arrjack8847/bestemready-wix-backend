@@ -18,6 +18,7 @@ concurrency:
 jobs:
   compile-preview:
     if: github.repository == 'Arrjack8847/bestemready-wix-backend' && github.ref == 'refs/heads/integration/v2-cloud-backend' && vars.WIX_PHASE2_RM0_RUNNERS == '1'
+    environment: WIX_CLI_API_KEY
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
