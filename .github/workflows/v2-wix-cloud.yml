@@ -72,7 +72,7 @@ jobs:
         env:
           CI: 'true'
         run: |
-          npm run wix -- preview
+          npm run wix -- preview --source local
       - name: Record release boundary
         if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1' && steps.claim.outputs.claimed == 'true'
         run: |
