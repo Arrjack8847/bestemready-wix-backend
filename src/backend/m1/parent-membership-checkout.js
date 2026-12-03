@@ -28,7 +28,8 @@ export function createSandboxMembershipRequest({apiKey,request}){
  return async reference=>{
   if(!/^(p5|m4)-[a-f0-9]{32}$/.test(reference))throw Error("INVALID_REFERENCE");
   // Explicit sandbox endpoint, fixed amount, no customer PII or real payment credentials.
-  const r=await request("https://api.sandbox.hit-pay.com/v1/payment-requests",{method:"POST",headers:{"X-BUSINESS-API-KEY":apiKey,"X-Requested-With":"XMLHttpRequest","Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({amount:360,currency:"MYR",purpose:reference.startsWith("m4-")?"BE STEM READY membership renewal sandbox":"BE STEM READY initial membership sandbox",reference_number:reference,allow_repeated_payments:"false",send_email:"false",send_sms:"false",expires_after:"30 mins",webhook:"https://designerbestemread.wixstudio.com/my-site-1/_functions/hitpaySandbox?rc=test-site"}),redirect:"error"});
+  // Use the provider guide form encoding. Webhooks are configured separately; authenticated GET remains the payment authority.
+  const r=await request("https://api.sandbox.hit-pay.com/v1/payment-requests",{method:"POST",headers:{"X-BUSINESS-API-KEY":apiKey,"X-Requested-With":"XMLHttpRequest","Content-Type":"application/x-www-form-urlencoded",Accept:"application/json"},body:new URLSearchParams({amount:"360.00",currency:"MYR",purpose:reference.startsWith("m4-")?"BE STEM READY membership renewal sandbox":"BE STEM READY initial membership sandbox",reference_number:reference,allow_repeated_payments:"false",send_email:"false",send_sms:"false",expires_after:"30 mins"}).toString(),redirect:"error"});
   if(!r.ok)throw Error("PROVIDER_UNCONFIRMED");
   const p=await r.json();
   if(!id(p?.id)||!sandboxCheckoutUrl(p.url)||p.reference_number!==reference||String(p.currency).toUpperCase()!=="MYR"||!/^360(?:\.0{1,2})?$/.test(String(p.amount))||p.status!=="pending")throw Error("PROVIDER_UNCONFIRMED");
