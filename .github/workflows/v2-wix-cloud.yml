@@ -10,6 +10,8 @@ on:
       - 'wix.config.json'
       - '.github/workflows/v2-wix-cloud.yml'
   workflow_dispatch:
+env:
+  WIX_PHASE2_PUBLISHING_PAUSED: '1'
 permissions:
   contents: read
 concurrency:
@@ -35,6 +37,7 @@ jobs:
           node scripts/v2-ci/guard.mjs
           node --test tests/hitpay-sandbox-webhook.test.mjs tests/v2-*.test.mjs
       - name: Check CLI authentication configuration
+        if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1'
         env:
           WIX_CLI_API_KEY: ${{ secrets.WIX_CLI_API_KEY }}
         run: |
@@ -43,8 +46,10 @@ jobs:
             exit 1
           fi
       - name: Install existing Wix CLI dependencies
+        if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1'
         run: npm install --ignore-scripts --no-audit --no-fund
       - name: Authenticate Wix CLI
+        if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1'
         env:
           WIX_CLI_API_KEY: ${{ secrets.WIX_CLI_API_KEY }}
         run: |
@@ -57,18 +62,22 @@ jobs:
           npm run wix -- preview --help
           npm run wix -- publish --help
       - name: Check branch head and reserve unique preview attempt
+        if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1'
         id: claim
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/v2-ci/claim-preview.mjs
       - name: Create Wix cloud preview
-        if: steps.claim.outputs.claimed == 'true'
+        if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1' && steps.claim.outputs.claimed == 'true'
         env:
           CI: 'true'
         run: |
           npm run wix -- preview
       - name: Record release boundary
-        if: steps.claim.outputs.claimed == 'true'
+        if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1' && steps.claim.outputs.claimed == 'true'
         run: |
           echo 'Wix preview completed; HTTP function runtime acceptance is NOT established.' >> "$GITHUB_STEP_SUMMARY"
           echo 'Live publishing remains gated: do not use default-branch publish or retry an uncertain release.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Record deferred publishing status
+        if: env.WIX_PHASE2_PUBLISHING_PAUSED == '1'
+        run: echo 'Wix publishing deferred by owner; only fixture tests ran. Live authority remains on HOLD.' >> "$GITHUB_STEP_SUMMARY"
