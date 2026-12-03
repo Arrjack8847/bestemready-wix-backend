@@ -1,3 +1,4 @@
+import {readMembershipHistory} from "./membership-status.js";
 // P5-P6 initial enrollment only; no student membership activation or recurring mandate.
 import {dispatchMembershipRenewal} from "./membership-renewal.js";
 import {enrollPaidNickname} from "./paid-nickname-enrollment.js";
@@ -27,12 +28,14 @@ export function createSandboxMembershipRequest({apiKey,request}){
 }
 export async function dispatchParentCheckout({input,token="",db,crypto,clock,providerFor,lookupFor,studentCryptoFor}){
  try{
+  const history=input?.action==="parent-membership-history";
+  if(history&&!exact(input,["action"]))return reply(400,"INVALID_INPUT");
   const renewal=["parent-renewal-status","parent-renewal-create","parent-renewal-verify"].includes(input?.action);
   const details=input?.action==="parent-student-details";
   const enrollment=input?.action==="parent-student-enroll";
   const verifying=input?.action==="parent-payment-verify"||details||enrollment;
   const statusOnly=input?.action==="parent-checkout-status"||verifying;
-  if(!renewal&&(enrollment?!exact(input,["action","nickname","pin","confirmPin"]):details?!exact(input,["action","name","birthYear"]):statusOnly?!exact(input,["action"]):input?.action!=="parent-checkout-create"||!exact(input,["action","accepted","termsVersion"])||input.accepted!==true||input.termsVersion!==CHECKOUT_TERMS))return reply(400,"INVALID_INPUT");
+  if(!history&&!renewal&&(enrollment?!exact(input,["action","nickname","pin","confirmPin"]):details?!exact(input,["action","name","birthYear"]):statusOnly?!exact(input,["action"]):input?.action!=="parent-checkout-create"||!exact(input,["action","accepted","termsVersion"])||input.accepted!==true||input.termsVersion!==CHECKOUT_TERMS))return reply(400,"INVALID_INPUT");
   const sessions=createPreviewSessionAccess({store:db,crypto,clock,accountType:"parent-test"});
   async function authority(){
    const a=await sessions.resolveIdentity(token);if(!a)return null;
@@ -51,6 +54,21 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
   }
   async function present(row){const p=decode(row);if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");if(!p)return reply(200,"CHECKOUT_AVAILABLE",{amountMinor:36000,currency:"MYR",termsVersion:CHECKOUT_TERMS});if(p.status==="verified")return reply(200,"PAYMENT_VERIFIED",{amountMinor:36000,currency:"MYR"});if(p.status==="bound")return reply(200,"PAYMENT_PENDING",{amountMinor:36000,currency:"MYR",checkoutUrl:p.checkoutUrl});return reply(409,"RECONCILIATION_REQUIRED");}
   const old=await db.get(C,key);
+  if(history){
+   const p=decode(old);
+   if(p?.status!=="verified")return reply(409,"MEMBERSHIP_NOT_ENROLLED");
+   const studentId="qa-j2-"+crypto.identityDigest("m1-p7-paid-child",p.reference);
+   const grant=await db.get(C,"membership-m1-"+crypto.identityDigest("m1-initial-membership-v1",studentId));
+   if(!grant)return reply(409,"MEMBERSHIP_NOT_ENROLLED");
+   const m=JSON.parse(grant.stateJson);
+   if(m.parentId!==parentId||m.reference!==p.reference||m.paymentId!==p.paymentId||m.providerId!==p.providerId)return reply(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
+   const account=await db.get("M1StudentAccounts",m.accountId);
+   if(account?.studentId!==studentId||account.accountStatus!=="preview-test")return reply(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
+   const result=await readMembershipHistory({db,crypto,clock,studentId,accountId:m.accountId});
+   if(result.membership.status==="not_enrolled")return reply(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
+   if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
+   return reply(200,"MEMBERSHIP_HISTORY",{history:result});
+  }
   if(renewal)return await dispatchMembershipRenewal({input,initial:decode(old),parentId,db,crypto,clock,authority,providerFor,lookupFor,allowedUrl:sandboxCheckoutUrl});
   if(verifying||(statusOnly&&decode(old)?.status==="verified")){
    const p=decode(old);if(!p||p.status==="reserved")return (details||enrollment)?reply(409,"PAYMENT_VERIFICATION_REQUIRED"):await present(old);
