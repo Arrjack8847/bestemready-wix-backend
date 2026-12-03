@@ -28,6 +28,8 @@ test('native booking command commits once; receipt recovery is account-bound',as
  const id='booking-1',cmd=make('POST','booking/create',{body:{requestId:id,expectedVersion:slots.result.version,input:{slotId:'2026-11-30_10_robotics'}}},cookie('a'),id);
  const r=await f.run(cmd);assert.equal(r.status,200);assert.equal(r.result.value.status,'committed');
  assert.deepEqual((await f.run(cmd,true)).result,r.result);
+ const mismatched=make('POST','booking/create',{body:{requestId:id,expectedVersion:slots.result.version,input:{slotId:'2026-11-30_11_robotics'}}},cookie('a'),id);
+ assert.equal((await f.run(mismatched,true)).status,503);
  assert.equal((await f.store.read()).state.bookings.length,1);
  const receipt=make('GET','commands/status',{query:{operation:'booking/create',requestId:id}},cookie('b'));
  assert.equal((await f.run(receipt)).status,503);

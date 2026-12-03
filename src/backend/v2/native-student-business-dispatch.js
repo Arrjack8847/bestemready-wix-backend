@@ -19,8 +19,8 @@ export async function dispatchNativeStudentBusiness({envelope,services,clock=Dat
    if(!validStudentBusinessResult(envelope,result,now)||!await same())return failure('RECONCILIATION_REQUIRED');
    return {status:200,result,setCookie:null,serverNow:now};
   };
-  const receipt=async(op,id)=>{
-   const r=await (academicDomainCommand(op)?learning.commandStatus(request,op,id):centre.commandStatus(request,op,id));
+  const receipt=async(op,id,expectedCommand)=>{
+   const r=await (academicDomainCommand(op)?learning.commandStatus(request,op,id,expectedCommand):centre.commandStatus(request,op,id,expectedCommand));
    return r?.status==='committed'&&token(r.version)&&token(r.auditRef)?finish({ok:true,value:{status:'committed',version:r.version,auditRef:r.auditRef},version:r.version}):failure('RECONCILIATION_REQUIRED');
   };
   if(studentDomainCommand(envelope.operation)){
@@ -28,11 +28,11 @@ export async function dispatchNativeStudentBusiness({envelope,services,clock=Dat
     const r=await (academicDomainCommand(envelope.operation)?learning.command(request,envelope.operation,input.command):centre.command(request,envelope.operation,input.command));
     if(r?.ok!==true){
      // A lost acknowledgement never authorizes a new domain effect.
-     if(['RECONCILIATION_REQUIRED','PROVIDER_UNVERIFIED','UNAVAILABLE'].includes(r?.code))return receipt(envelope.operation,envelope.requestId);
+     if(['RECONCILIATION_REQUIRED','PROVIDER_UNVERIFIED','UNAVAILABLE'].includes(r?.code))return receipt(envelope.operation,envelope.requestId,input.command);
      return failure(r?.code);
     }
    }
-   return receipt(envelope.operation,envelope.requestId);
+   return receipt(envelope.operation,envelope.requestId,input.command);
   }
   if(recoverOnly)return failure('RECONCILIATION_REQUIRED');
   switch(envelope.operation){

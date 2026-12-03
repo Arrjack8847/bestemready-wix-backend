@@ -3,6 +3,7 @@ import {safeWixReference} from './v2-wix-document-policy.js';
 import {isCommand} from './contracts.js';
 export const token=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x)&&x!=='absent';
 const time=x=>Number.isSafeInteger(x)&&x>=0;
+const instant=time;
 const level=x=>Number.isInteger(x)&&x>=1&&x<=6;
 const exact=(x,k)=>x&&Object.getPrototypeOf(x)===Object.prototype&&Object.keys(x).length===k.length&&k.every(y=>Object.hasOwn(x,y));
 const text=x=>typeof x==='string'&&x.trim().length>0&&x.length<=10000;

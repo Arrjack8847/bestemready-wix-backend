@@ -14,7 +14,7 @@ concurrency:
 jobs:
   compile:
     if: >-
-      ${{ github.repository == 'Arrjack8847/bestemready-wix-backend' && github.ref == 'refs/heads/implementation/p2-2-native-business-api-20261203' && github.event.head_commit.message == 'ci(v2): verify native student business and receipt integration' && vars.WIX_PHASE2_RM0_RUNNERS == '1' }}
+      ${{ github.repository == 'Arrjack8847/bestemready-wix-backend' && github.ref == 'refs/heads/implementation/p2-2-native-business-api-20261203' && github.event.head_commit.message == 'ci(v2): verify corrected student business projections and recovery' && vars.WIX_PHASE2_RM0_RUNNERS == '1' }}
     environment: WIX_CLI_API_KEY
     runs-on: ubuntu-latest
     timeout-minutes: 12

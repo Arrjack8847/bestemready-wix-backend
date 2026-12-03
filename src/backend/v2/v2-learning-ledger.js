@@ -147,7 +147,7 @@ export function createLearningService({authority,boundary,isCommand,principalSco
   },op==="admin/final-build/decide"?{attemptId:cmd.input.attemptId}:null);
  }
  // Read-only receipt recovery through the same authenticated ledger authority.
- async function commandStatus(actor,op,requestId){
+ async function commandStatus(actor,op,requestId,expectedCommand){
   if(!token(requestId)||requestId==="absent"||!(Object.hasOwn(keys,op)&&op!=="admin/final-build/decide"||op==="quiz/checkpoint"))return {status:"unconfirmed"};
   const receipt=await run(actor,"history",c=>{
    const p=principalScope(c.principal,"student");
@@ -156,6 +156,7 @@ export function createLearningService({authority,boundary,isCommand,principalSco
    const record=matches.length===1?matches[0]:null;
    const audits=c.ledger.audit.filter(x=>x.scope===p.studentId&&x.role===p.role&&x.op===op&&x.requestId===requestId);
    const audit=audits.length===1?audits[0]:null;
+   if(expectedCommand!==undefined&&(!isCommand(expectedCommand)||expectedCommand.requestId!==requestId||record?.fingerprint!==stable([expectedCommand.expectedVersion,expectedCommand.input])))return {result:fail('CONFLICT')};
    if(record?.result?.ok!==true||!token(record.result.version)||!token(audit?.id)||audit.version!==record.result.version)return {result:fail("UNAVAILABLE")};
    return {result:ok({status:"committed",version:audit.version,auditRef:audit.id})};
   });

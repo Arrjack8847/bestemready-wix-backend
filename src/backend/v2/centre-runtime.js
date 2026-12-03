@@ -64,12 +64,16 @@ function createCentreCore({store,auth,clock=Date.now,resolveAdmin=async()=>null,
   }
   if(disposition==='committed'&&result.ok)return reply;if(disposition==='conflict')return failure('CONFLICT');if(disposition==='unconfirmed')return failure('RECONCILIATION_REQUIRED');return failure(errorCode(result.error));
  }
- async function commandStatus(request,operation,requestId){
+ async function commandStatus(request,operation,requestId,expectedCommand){
   if(operation==='admin/final-build/decide')return assessment.commandStatus(request,requestId);
   if(operation==='admin/command')return adminCommandStatus(request,requestId);
   if(!Object.hasOwn(inputs,operation)||!token(requestId))return {status:'unconfirmed'};
   const snap=await store.read(),admin=operation.startsWith('admin/'),ctx=await context(request,snap.state,clock(),admin);if(!ctx)return {status:'unconfirmed'};const p=ctx.principal,id=admin?p.actorId:p.studentId;
   const receipt=(snap.state.v2Receipts??[]).find(x=>x.role===p.role&&x.actorId===id&&x.op===operation&&x.requestId===requestId);
+  if(expectedCommand!==undefined){
+   const fields=inputs[operation];
+   if(!exact(expectedCommand,['requestId','expectedVersion','input'])||expectedCommand.requestId!==requestId||!token(expectedCommand.expectedVersion)||!exact(expectedCommand.input,fields)||receipt?.fingerprint!==hash([expectedCommand.expectedVersion,...fields.map(k=>expectedCommand.input[k])]))return {status:'unconfirmed'};
+  }
   if(!receipt||!token(receipt.auditRef)||!token(receipt.reply?.version)||!(snap.state.audit??[]).some(a=>a.id===receipt.auditRef&&a.actorId===id&&a.role===p.role&&a.action===operation&&a.requestId===requestId&&a.version===receipt.reply.version)||(await store.read()).version!==snap.version)return {status:'unconfirmed'};
   if(!same(ctx,await context(request,snap.state,clock(),admin)))return {status:'unconfirmed'};
   return {status:'committed',version:receipt.reply.version,auditRef:receipt.auditRef};
