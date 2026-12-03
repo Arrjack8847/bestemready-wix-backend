@@ -84,8 +84,15 @@ export function createWixStore(env,request=fetch){
     if(!r.ok||!Number.isSafeInteger(total)||total<0||!Array.isArray(rows)||rows.length!==Math.min(10,Math.max(0,total-offset))||new Set(rows.map(x=>x.id)).size!==rows.length)throw Error("DIRECTORY_UNCONFIRMED");
     return {total,items:rows.map(x=>{if(x.dataCollectionId!=="M1StudentAccounts"||!/^s1-[a-f0-9]{64}$/.test(x.id??"")||x.data?.accountStatus!=="preview-test")throw Error("INVALID_ACCOUNT");return {accountId:x.id,studentId:x.data.studentId,nickname:x.data.nickname,nicknameKey:x.data.nicknameKey,registeredAt:x.data.registeredAt,stateVersion:x.data.stateVersion,accountStatus:x.data.accountStatus};})};
   }
+  async function listPreviewPaymentParents(page){
+    if(!Number.isInteger(page)||page<1||page>1000)throw Error("INVALID_PAGE");
+    const offset=(page-1)*10,r=await call(ROOT+"/query","POST",{dataCollectionId:"Parents",query:{filter:{accountStatus:"preview-test",emailVerified:true},sort:[{fieldName:"parentId",order:"ASC"}],paging:{limit:10,offset}},consistentRead:true,returnTotalCount:true});
+    const rows=r.payload?.dataItems,total=r.payload?.pagingMetadata?.total;
+    if(!r.ok||!Number.isSafeInteger(total)||total<0||!Array.isArray(rows)||rows.length!==Math.min(10,Math.max(0,total-offset))||new Set(rows.map(x=>x.id)).size!==rows.length||rows.some(x=>x.dataCollectionId!=="Parents"||!/^qa-j2-[a-f0-9]{64}$/.test(x.id??"")||x.data?.parentId!==x.id||x.data?.accountStatus!=="preview-test"||x.data?.emailVerified!==true||x.data?.email!==x.id+"@example.invalid"))throw Error("PAYMENT_PARENT_DIRECTORY_UNCONFIRMED");
+    return {total,items:rows.map(x=>x.id)};
+  }
   return {
-    get,insert,replaceIfVersion,listFixtureChildren,countPreviewStudents,listPreviewStudents,
+    get,insert,replaceIfVersion,listFixtureChildren,countPreviewStudents,listPreviewStudents,listPreviewPaymentParents,
     challengeStore:{
       async readStrong(key){
         const row=await get("AuthenticationChallenges",key);
