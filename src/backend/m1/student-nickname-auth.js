@@ -10,6 +10,10 @@ const tokenOK=t=>typeof t==="string"&&/^[A-Za-z0-9_-]{43}$/.test(t);
 const hashOK=t=>typeof t==="string"&&/^[a-f0-9]{32}:[a-f0-9]{64}$/.test(t);
 const versionOK=t=>typeof t==="string"&&/^[a-f0-9]{32}$/.test(t);
 const validAccount=(a,id)=>a&&a.accountStatus==="preview-test"&&idOK(a.studentId)&&typeof a.nickname==="string"&&/^[A-Za-z][A-Za-z0-9_-]{2,23}$/.test(a.nickname)&&a.nicknameKey===normalizeNickname(a.nickname)&&nicknameRecordId(a.nicknameKey)===id&&hashOK(a.pinHash)&&versionOK(a.stateVersion);
+// Compare the authoritative session schema, not Wix-owned metadata objects or timestamps.
+const sessionFields=["sessionDigest","accountId","studentId","accountVersion","createdAt","expiresAt","revokedAt","stateVersion"];
+const sessionFieldsOnly=row=>Object.fromEntries(sessionFields.map(k=>[k,row[k]]));
+const sameSession=(a,b)=>Boolean(a&&b&&sessionFields.every(k=>a[k]===b[k]));
 const reply=(http,status,more={})=>({http,body:{ok:http===200,status,...more}});
 const exact=(v,keys)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 export function createNicknameIdentity({db,crypto,clock,rate}){
@@ -21,7 +25,7 @@ export function createNicknameIdentity({db,crypto,clock,rate}){
   if(!validAccount(account,row.accountId)||account.studentId!==row.studentId||account.stateVersion!==row.accountVersion)return null;
   // Recheck session after account lookup, so a concurrent logout cannot revive a stale read.
   const fresh=await db.get(S,digest);
-  if(!fresh||Object.keys(row).some(k=>fresh[k]!==row[k])||fresh.expiresAt<=clock.now())return null;
+  if(!sameSession(row,fresh)||fresh.expiresAt<=clock.now())return null;
   return {row:fresh,account};
  }
  async function revoke(token){
@@ -33,10 +37,10 @@ export function createNicknameIdentity({db,crypto,clock,rate}){
    if(row.sessionDigest!==digest||!versionOK(row.stateVersion))throw Error("SESSION_INVALID");
    if(Number.isSafeInteger(row.revokedAt)&&row.revokedAt>0)return;
    const revokedAt=clock.now();if(row.revokedAt!==0||!Number.isSafeInteger(revokedAt)||revokedAt<=0)throw Error("SESSION_INVALID");
-   const next={...row,revokedAt,stateVersion:crypto.newVersion()};
+   const next={...sessionFieldsOnly(row),revokedAt,stateVersion:crypto.newVersion()};
    if(await db.replaceIfVersion(S,digest,row.stateVersion,next)===true){
     const saved=await db.get(S,digest);
-    if(saved?.sessionDigest===digest&&Object.keys(next).every(k=>saved[k]===next[k]))return;
+    if(sameSession(saved,next))return;
     throw Error("REVOCATION_UNCONFIRMED");
    }
   }
@@ -85,7 +89,7 @@ export function createNicknameIdentity({db,crypto,clock,rate}){
    const row={sessionDigest:digest,accountId,studentId:account.studentId,accountVersion:account.stateVersion,createdAt:now,expiresAt:now+TTL,revokedAt:0,stateVersion:crypto.newVersion()};
    if(await db.insert(S,digest,row)!==true)throw Error("SESSION_INSERT_UNCONFIRMED");
    const saved=await readSession(nextToken);
-   if(!saved||Object.keys(row).some(k=>saved.row[k]!==row[k]))throw Error("SESSION_UNCONFIRMED");
+   if(!saved||!sameSession(row,saved.row))throw Error("SESSION_UNCONFIRMED");
    // Refund only this verified login reservation; failures retain their reservations.
    try{await rate.releaseSuccessful(reservation);}catch{}
    return reply(200,"VERIFIED",{studentToken:nextToken,student:{id:account.studentId,name:account.nickname}});
