@@ -50,17 +50,34 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
  async function dispatch(input,token=""){
   try{
    const resolveStudent=async()=>{const found=await readSession(token);return found?{role:"student",environment:"private-preview",studentId:found.account.studentId}:null;};
-   if(["nickname-quiz-start","nickname-quiz-submit"].includes(input?.action))return createQuizService({db,resolveStudent,rate,clock:clock.now,newVersion:crypto.newVersion})(input);
+   // M5: admit only an authenticated active membership. Repeat the check at each
+   // existing service authorization checkpoint (including immediately before writes).
+   let refusal=null;
+   const resolveActive=async()=>{
+    const found=await readSession(token);
+    if(!found){refusal=reply(401,"STUDENT_AUTH_REQUIRED");return null;}
+    try{
+     const m=await readInitialMembership({db,crypto:await membershipCryptoFor(),clock,studentId:found.account.studentId,accountId:found.row.accountId});
+     const fresh=await readSession(token);
+     if(!fresh||fresh.row.accountId!==found.row.accountId||fresh.account.studentId!==found.account.studentId){refusal=reply(401,"STUDENT_AUTH_REQUIRED");return null;}
+     if(m.status!=="active"||clock.now()>=m.expiresAt){refusal=reply(403,m.status==="not_enrolled"?"MEMBERSHIP_REQUIRED":"MEMBERSHIP_EXPIRED");return null;}
+     return {role:"student",environment:"private-preview",studentId:found.account.studentId};
+    }catch{refusal=reply(503,"MEMBERSHIP_UNAVAILABLE");return null;}
+   };
+   if(["nickname-quiz-start","nickname-quiz-submit"].includes(input?.action)){
+    const r=await createQuizService({db,resolveStudent:resolveActive,rate,clock:clock.now,newVersion:crypto.newVersion})(input);
+    return refusal??r;
+   }
    if(input?.action==="nickname-course-select"&&exact(input,["action","course"])){
     if(input.course!=="robot")return reply(400,"INVALID_INPUT");
-    const result=await ensureStudentProgress({db,resolveStudent,course:input.course,newVersion:crypto.newVersion});
-    return {http:result.ok?200:result.status==="INVALID_INPUT"?400:result.status==="STUDENT_AUTH_REQUIRED"?401:503,body:result};
+    const result=await ensureStudentProgress({db,resolveStudent:resolveActive,course:input.course,newVersion:crypto.newVersion});
+    return refusal??{http:result.ok?200:result.status==="INVALID_INPUT"?400:result.status==="STUDENT_AUTH_REQUIRED"?401:503,body:result};
    }
    if(input?.action==="nickname-progress-save"&&exact(input,["action","course","event"])){
     // S6 saves learning/building only. Client-reported quiz scores are not accepted on this identity until S8.
     if(!["visit","finish"].includes(input.event?.kind))return reply(400,"INVALID_INPUT");
-    const result=await saveLearningActivity({db,resolveStudent,course:input.course,event:input.event,clock:clock.now,newVersion:crypto.newVersion});
-    return {http:result.ok?200:result.status==="INVALID_INPUT"?400:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="PROGRESS_CONFLICT"?409:503,body:result};
+    const result=await saveLearningActivity({db,resolveStudent:resolveActive,course:input.course,event:input.event,clock:clock.now,newVersion:crypto.newVersion});
+    return refusal??{http:result.ok?200:result.status==="INVALID_INPUT"?400:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="PROGRESS_CONFLICT"?409:503,body:result};
    }
    if(input?.action==="nickname-progress-read"&&exact(input,["action"])){
     // The nickname session, not a caller-supplied student ID or legacy family record, owns this read.
