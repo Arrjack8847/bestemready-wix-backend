@@ -1,4 +1,5 @@
 // S2 independent QA sessions. Reuses S1 account authority and existing student crypto.
+import {readStudentProgress} from "./student-progress-read.js";
 import {normalizeNickname,nicknameRecordId} from "./student-registration.js";
 const A="M1StudentAccounts",S="M1StudentSessions",TTL=14400000;
 const idOK=id=>typeof id==="string"&&/^qa-j2-[a-f0-9]{64}$/.test(id);
@@ -40,6 +41,13 @@ export function createNicknameIdentity({db,crypto,clock,rate}){
  }
  async function dispatch(input,token=""){
   try{
+   if(input?.action==="nickname-progress-read"&&exact(input,["action"])){
+    // The nickname session, not a caller-supplied student ID or legacy family record, owns this read.
+    const resolveStudent=async()=>{const found=await readSession(token);return found?{role:"student",environment:"private-preview",studentId:found.account.studentId}:null;};
+    const resolveProfile=async id=>{const found=await readSession(token);return found?.account.studentId===id?{id,name:found.account.nickname}:null;};
+    const result=await readStudentProgress({db,resolveStudent,resolveProfile});
+    return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:503,body:result};
+   }
    if(input?.action==="nickname-status"&&exact(input,["action"])){
     const found=await readSession(token);
     return found?reply(200,"VERIFIED",{student:{id:found.account.studentId,name:found.account.nickname}}):reply(200,"NOT_VERIFIED");

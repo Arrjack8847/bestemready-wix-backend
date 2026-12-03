@@ -17,12 +17,12 @@ function view(row,id,course){
  if(row.completionPercent!=null&&row.completionPercent!==pct)throw Error("INVALID_PERCENT");
  return {...blank,completedLessonIds:[...row.completedLessonIds],completedProjectIds:[...row.completedProjectIds],currentLessonId:row.currentLessonId,quizResults:row.quizResults.map(q=>({attemptId:q.attemptId,projectId:q.projectId,score:q.score,total:5,scorePercent:q.scorePercent,status:q.status,verification:q.verification,submittedAt:q.submittedAt})),completionPercent:pct,lastActivityAt:row.lastActivityAt??null};
 }
-export async function readStudentProgress({db,resolveStudent}){
+export async function readStudentProgress({db,resolveStudent,resolveProfile=async id=>{const row=await db.get("Children",id);return row?.childId===id&&row.accountStatus==="preview-test"&&typeof row.name==="string"?{id,name:row.name}:null;}}){
  try{
   const a=await resolveStudent();if(!validActor(a))return fail("STUDENT_AUTH_REQUIRED");
   const id=a.studentId;
-  const student=await db.get("Children",id);
-  if(student?.childId!==id||typeof student.name!=="string"||student.accountStatus!=="preview-test")return fail("STUDENT_AUTH_REQUIRED");
+  const student=await resolveProfile(id);
+  if(student?.id!==id||typeof student.name!=="string")return fail("STUDENT_AUTH_REQUIRED");
   const rows=await Promise.all(["robot","drone"].map(async course=>view(await db.get(PROGRESS_COLLECTION,"m1-"+id+"-"+course),id,course)));
   const fresh=await resolveStudent();if(!validActor(fresh)||fresh.studentId!==id)return fail("STUDENT_AUTH_REQUIRED");
   return {ok:true,status:"PROGRESS_LOADED",student:{id,name:student.name},courses:rows};

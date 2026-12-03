@@ -32,7 +32,7 @@ export async function studentAuthPost(req){
  if(authorization&&!/^Bearer [A-Za-z0-9_-]{43}$/.test(authorization))return bad(401,'SIGN_IN_REFUSED');
  try{
   if(await secret('M1_STUDENT_AUTH_ENABLED')!=='1')return bad(503,'CONFIGURATION_REQUIRED');
-  if(['register','nickname-login','nickname-status','nickname-logout'].includes(input?.action)){
+  if(['register','nickname-login','nickname-status','nickname-logout','nickname-progress-read'].includes(input?.action)){
    // S1 does not require Resend or a parent proof. Only the deployed QA candidate is intended for use.
    if(req.query?.rc!=='test-site')return bad(403,'SIGN_IN_REFUSED');
    const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',WIX_DEV_DATA_API_KEY:await secret('DEV_DATA_API_KEY'),STUDENT_AUTH_SECRET:await secret('STUDENT_AUTH_SECRET')};
