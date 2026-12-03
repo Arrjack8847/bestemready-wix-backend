@@ -1,11 +1,13 @@
 // Native, server-only provider preparation. No endpoint mounts and no live authority.
 import {createNativeWixChallengeMailer} from './native-otp-delivery.js';
-import {requireQaRuntime} from './wix-qa-runtime.js';
+import {createPreviewOtp} from './preview-otp.js';
+import {createWixEmailBudget} from './wix-email-budget.js';
+import {requireQaRuntime,requireLiveAuthority} from './wix-qa-runtime.js';
 import {createNativePortalOtpMailer,createNativeParentCrypto,validPreviewEmail} from './secure-auth-transport.js';
 import {createNativeStudentAuthCrypto} from './student-auth-crypto.js';
 import {createNativeOneOffSandboxTransport} from './hitpay-one-off.js';
 export async function prepareNativeProviders({runtime,getSecretValue,selectRecipient,reserveEmail,resolveApprovedReviewOrigin,resolveRequestId,otpDelivery}={}){
- const {profile}=requireQaRuntime(runtime);
+ const {profile,clock}=requireQaRuntime(runtime);
  if(typeof getSecretValue!=='function'||typeof selectRecipient!=='function'||typeof reserveEmail!=='function'||typeof resolveApprovedReviewOrigin!=='function')throw Error('NATIVE_PROVIDER_ADMISSION_REQUIRED');
  const get=async name=>{const s=(await getSecretValue(name))?.value;if(typeof s!=='string'||!s.trim())throw Error('PROVIDER_SECRET_REQUIRED:'+name);return s};
  // Separate server-side keys, never substituted for one another.
@@ -16,7 +18,17 @@ export async function prepareNativeProviders({runtime,getSecretValue,selectRecip
  if(review?.protected!==true||typeof review.origin!=='string')throw Error('PROTECTED_REVIEW_REQUIRED');
  const checkout=createNativeOneOffSandboxTransport({runtime,apiKey:hitpayKey,approvedOrigin:review.origin,returnUrl:review.origin+'/parent/payment-return',resolveRequestId});
  const safeCheckout=profile.id==='legacy-fixture'?checkout:Object.freeze({async create(){throw Error('LIVE_AUTHORITY_NOT_ACCEPTED')},async lookup(){throw Error('LIVE_AUTHORITY_NOT_ACCEPTED')}});
- return Object.freeze({parentCrypto,studentCrypto,checkout:safeCheckout,async mailerFor(userRequest,email,action){
+ return Object.freeze({parentCrypto,studentCrypto,checkout:safeCheckout,async otpFor(userRequest,rawEmail,action,otpStore){
+  if(profile.id==='legacy-fixture'||!['otp/request','otp/verify'].includes(action)||typeof rawEmail!=='string'||!otpStore)return null;
+  const email=rawEmail.trim().toLowerCase();
+  if(!validPreviewEmail(email)||await selectRecipient(userRequest,email,action)!==true)return null;
+  requireLiveAuthority();
+  const sending=action==='otp/request',budget=createWixEmailBudget({runtime});
+  if(sending&&!await budget.eligible(email))return null;
+  const mailer=sending?createNativeWixChallengeMailer({runtime,recipient:email,crypto:parentCrypto,otpStore,sender,apiKey}):null;
+  const otp=createPreviewOtp({store:otpStore,crypto:parentCrypto,clock:{now:clock},recipient:email,accountType:'student-email-proof-v2',mailer});
+  return sending?Object.freeze({requestCode:otp.requestCode}):Object.freeze({verifyCode:otp.verifyCode});
+ },async mailerFor(userRequest,email,action){
   // Exact existing policy: explicit request, verified recipient admission and durable budget before delivery.
   if(action!=='otp/request'||!validPreviewEmail(email)||await selectRecipient(userRequest,email,action)!==true)throw Error('EMAIL_ADMISSION_DENIED');
   if(profile.id!=='legacy-fixture'){
