@@ -6,7 +6,9 @@ import {elevate} from 'wix-auth';
 import {revision} from 'backend/v2/release-revision';
 import {prepareNativeWixBusinessRuntime} from './wix-native-runtime.js';
 import {prepareWixProviders} from './wix-native-providers.js';
-import {prepareNativeSharedParentSessions} from './wix-native-shared-services.js';
+import {prepareNativeSharedParentSessions,prepareNativeStudentServices} from './wix-native-shared-services.js';
+import {studentBusinessOperation,nativeStudentBusinessInput} from './native-student-business-schema.js';
+import {dispatchNativeStudentBusiness} from './native-student-business-dispatch.js';
 import {requireQaRuntime,requireLiveAuthority} from './wix-qa-runtime.js';
 import {verifyNativeBusinessInvocation} from './native-business-invocation.js';
 import {signNativeBusinessResponse} from './native-business-response.js';
@@ -49,17 +51,17 @@ export async function dispatchNativeWixBusiness(envelope){
   [key,origin]=await Promise.all(['V2_REVIEW_BRIDGE_KEY','V2_REVIEW_ORIGIN'].map(async n=>(await getSecretValue(n))?.value));
   if(!key||!origin)return hold;
   if(!verifyNativeBusinessInvocation({key,envelope,revision,origin}))return {status:403,body:{ok:false,code:'FORBIDDEN'}};
-  const reply=(status,result,setCookie=null)=>({status,body:signNativeBusinessResponse({key,envelope,status,result,setCookie}),setCookie});
+  const reply=(status,result,setCookie=null,now=Date.now())=>({status,body:signNativeBusinessResponse({key,envelope,status,result,setCookie,now}),setCookie});
   const fail=(status,code)=>reply(status,{ok:false,code});
   let runtime,authority;try{runtime=await prepareNativeWixBusinessRuntime({envelope});authority=acceptedAuthority(runtime,envelope,origin,Date.now())}catch{return fail(503,'LIVE_AUTHORITY_NOT_ACCEPTED')}
-  const student=studentSessionOperation(envelope.operation);
-  if(!student&&!parentOps.has(envelope.operation))return fail(503,'POLICY_PENDING');
-  const input=student?nativeStudentInput(envelope):parentInput(envelope);if(!input)return fail(400,'INVALID_INPUT');
+  const student=studentSessionOperation(envelope.operation),studentBusiness=studentBusinessOperation(envelope.method,envelope.operation);
+  if(!student&&!studentBusiness&&!parentOps.has(envelope.operation))return fail(503,'POLICY_PENDING');
+  const input=student?nativeStudentInput(envelope):studentBusiness?nativeStudentBusinessInput(envelope):parentInput(envelope);if(!input)return fail(studentBusiness&&envelope.sessionCookie===null?401:400,studentBusiness&&envelope.sessionCookie===null?'UNAUTHENTICATED':'INVALID_INPUT');
   if(envelope.operation==='parent/otp/request'){try{requireNativeEmailCutover()}catch{return fail(503,'EMAIL_QUOTA_CUTOVER_NOT_ACCEPTED')}}
   // Site-local and REST witnesses and key-bound anchor must be verified using
   // the business invocation protocol before any QA storage access.
   const {clock,shardKey,profile}=requireQaRuntime(runtime);
-  const subject=student?['native-student-session-scope-v1',input.nickname?'nickname':'session',input.nickname??input.actor??'anonymous']:['native-parent-session-scope-v1',input.email===null?'session':'challenge',input.email??input.actor??'anonymous'];
+  const subject=student||studentBusiness?['native-student-session-scope-v1',input.nickname?'nickname':'session',input.nickname??input.actor??'anonymous']:['native-parent-session-scope-v1',input.email===null?'session':'challenge',input.email??input.actor??'anonymous'];
   const scope=createHmac('sha256',Buffer.from(shardKey,'hex')).update(JSON.stringify(subject)).digest('hex');
   const ledger=createNativeInvocationLedger({runtime,key,revision,origin});
   const reservation=await ledger.reserve({envelope,identity:scope});
@@ -68,7 +70,7 @@ export async function dispatchNativeWixBusiness(envelope){
    if(acceptedAuthority(runtime,envelope,origin,Date.now()).expiresAt<=Date.now())return fail(503,'LIVE_AUTHORITY_NOT_ACCEPTED');
    return reply(recovered.status,recovered.result,recovered.setCookie);
   }
-  if(reservation.status!=='reserved')return reservation.status==='conflict'?fail(409,'CONFLICT'):reservation.status==='denied'?fail(403,'FORBIDDEN'):fail(503,'RECONCILIATION_REQUIRED');
+  if(reservation.status!=='reserved'&&!(studentBusiness&&reservation.status==='domain-recovery'))return reservation.status==='conflict'?fail(409,'CONFLICT'):reservation.status==='denied'?fail(403,'FORBIDDEN'):fail(503,'RECONCILIATION_REQUIRED');
   const admittedAt=clock(),expiresAt=Math.min(envelope.at+30000,authority.expiresAt,admittedAt+30000);
   if(expiresAt<=admittedAt)return fail(503,'RECONCILIATION_REQUIRED');
   const context=Object.freeze({identity:scope,operation:envelope.operation.replaceAll('/','-'),requestId:envelope.requestId,expiresAt});
@@ -77,6 +79,13 @@ export async function dispatchNativeWixBusiness(envelope){
   };
   const resolveAdmission=({context:bound,now,signal})=>!signal?.aborted&&active(now)&&['identity','operation','requestId','expiresAt'].every(k=>bound[k]===context[k])?{...context,allowed:true}:null;
   const policy={resolveAuthorizationWindow:({now,signal})=>!signal?.aborted&&active(now)?{notBefore:admittedAt,notAfter:expiresAt}:null};
+  if(studentBusiness){
+   const services=await prepareNativeStudentServices({runtime,context,resolveAdmission,resolveAuthorizationWindow:policy.resolveAuthorizationWindow,getSecretValue});
+   if(!active(clock()))return fail(503,'RECONCILIATION_REQUIRED');
+   const result=await dispatchNativeStudentBusiness({envelope,services,clock,recoverOnly:reservation.status==='domain-recovery'});
+   if(!active(clock()))return fail(503,'RECONCILIATION_REQUIRED');
+   return reply(result.status,result.result,result.setCookie,result.serverNow);
+  }
   if(student){
    const store=createSharedQaRequestStore({runtime,context,resolveAdmission,storageMode:'time-fenced-qa',resolveAuthorizationWindow:policy.resolveAuthorizationWindow});
    const secret=(await getSecretValue(profile.studentSecret))?.value;

@@ -1,7 +1,8 @@
 // Internal QA composition. One request-bound CAS authority for account, parent, centre, learning.
 // The caller must be the native server-owned policy root; this is deliberately not an HTTP endpoint.
 import {randomUUID} from 'crypto';
-import {requireQaRuntime} from './wix-qa-runtime.js';
+import {requireQaRuntime,requireLiveAuthority} from './wix-qa-runtime.js';
+import {createNativeStudentAuthCrypto} from './student-auth-crypto.js';
 import {createSharedQaRequestStore} from './wix-shared-qa-store.js';
 import {createPreviewSessionAccess} from './preview-otp.js';
 import {createNativeParentConsentAuthority} from './parent-consent.js';
@@ -60,6 +61,11 @@ export async function prepareNativeSharedServices({runtime,context,resolveAdmiss
  const nativeReader=profile.id==='legacy-fixture'?undefined:createNativeSettlementReader({runtime,store,getSecretValue});
  const settlements=createPhase2SettlementClaims({runtime,resolveVerifiedSettlement:observePayment,nativeReader});
  const accounts=createAccountService({store,crypto,clock,newId:randomUUID,limits:policy.limits,dummyCredential,resolveParentProof:consent.resolveParentProof,resolveParentProofSnapshot:consent.resolveProofSnapshot,observePayment,observePaymentEvidence:nativeReader?nativeReader.observe:undefined,resolvePeriod:policy.resolvePeriod,resolveAdmin:policy.resolveAdmin,initializeAcademic:policy.initializeAcademic,resolveRecoverySnapshot:policy.resolveRecoverySnapshot,requireCheckoutReceipt:true,requireVerifiedPaymentEvent:true,requireNicknameClaim:true,reserveNickname:input=>claims.reserve(input),requireSettlementClaim:true,reserveSettlement:input=>settlements.reserve(input)});
+ const {auth,centre,learning}=composeStudentCentre({runtime,store,accounts,crypto,clock,policy});
+ return Object.freeze({store,consent,accounts,auth,centre,learning,resolveOtp,sessionAccess,authority:'LIVE_AUTHORITY_NOT_ACCEPTED'});
+}
+
+function composeStudentCentre({runtime,store,accounts,crypto,clock,policy}){
  const resolveSnapshot=(request,state,now)=>{
   const t=cookie(request);if(!t||!Number.isSafeInteger(now))return null;
   const digest=crypto.sessionDigest(t),sessions=state.sessions.filter(x=>x.digest===digest&&!x.revoked&&now<x.expiresAt);
@@ -72,5 +78,32 @@ export async function prepareNativeSharedServices({runtime,context,resolveAdmiss
  const auth=Object.freeze({resolveSnapshot,async resolvePrincipal(request){const t=cookie(request),p=t&&await accounts.resolve(t);return p?{role:'student',studentId:p.id,version:p.version}:null;}});
  const centre=createNativeCentreRuntime({runtime,store,auth,clock,resolveAdminSnapshot:policy.resolveAdminSnapshot,resolveCentreAdminSnapshot:policy.resolveCentreAdminSnapshot,projectGrant:policy.projectGrant,resolveVerifiedActivityEvidence:policy.resolveVerifiedActivityEvidence,selectWaiter:policy.selectWaiter,timerPolicy:policy.timerPolicy,allowAdjustment:policy.allowAdjustment});
  const learning=createLearningService({authority:centre.authority,boundary:contracts.learningBoundary,isCommand:contracts.isCommand,principalScope:contracts.principalScope,draftCheckpointApproved:false});
- return Object.freeze({store,consent,accounts,auth,centre,learning,resolveOtp,sessionAccess,authority:'LIVE_AUTHORITY_NOT_ACCEPTED'});
+
+ return Object.freeze({auth,centre,learning});
+}
+// Provisional QA authentication policy, unchanged from e95bf24.
+export const nativeStudentLimits=Object.freeze({global:20,nickname:3,windowMs:60000,sessionMs:3600000});
+// Student operations do not need the unrelated parent/payment/administrator
+// providers. Reuse exactly the same aggregate, account and centre/learning cores.
+// No fabricated admin, completion evidence or pending business-policy approval.
+export async function prepareNativeStudentServices({runtime,context,resolveAdmission,resolveAuthorizationWindow,getSecretValue}={}){
+ const acceptance=requireLiveAuthority(runtime),{clock,profile}=requireQaRuntime(runtime);
+ const store=createSharedQaRequestStore({runtime,context,resolveAdmission,storageMode:'time-fenced-qa',resolveAuthorizationWindow});
+ const crypto=createNativeStudentAuthCrypto({runtime,secret:(await getSecretValue(profile.studentSecret))?.value});
+ const accounts=createAccountService({store,crypto,clock,newId:randomUUID,limits:nativeStudentLimits,dummyCredential:await crypto.hashPin('dummy','000000')});
+ const projectGrant=ctx=>{
+  const status=contracts.learningBoundary(ctx);
+  if(!['active','authorized'].includes(status))return {status,grant:null};
+  const {grant,membership,now}=ctx,endsAt=Math.min(grant.endsAt,membership.endAtExclusive);
+  return Number.isSafeInteger(endsAt)&&endsAt>now?{status,grant:{id:grant.id,version:grant.version,startsAt:grant.startsAt,endsAt}}:{status:'expired',grant:null};
+ };
+ const policy={
+  timerPolicy:acceptance.policy?.timerPolicy??'pending',
+  resolveDeviceSnapshot:(_request,_state,_now,{sessionDigest})=>crypto.rateDigest('native-session-device-v1',sessionDigest),
+  projectGrant,
+  // Explicit unmounted capabilities, not fake authorization or fixture defaults.
+  resolveAdminSnapshot:()=>null,resolveCentreAdminSnapshot:()=>null,
+  resolveVerifiedActivityEvidence:()=>null,selectWaiter:()=>null
+ };
+ return Object.freeze({store,accounts,...composeStudentCentre({runtime,store,accounts,crypto,clock,policy})});
 }
