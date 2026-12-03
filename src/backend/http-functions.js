@@ -1,3 +1,18 @@
 // Isolated development-only HitPay sandbox receiver.
 import { handleSandboxWebhook } from 'backend/hitpay-sandbox-webhook';
 export async function post_hitpaySandbox(request) { return handleSandboxWebhook(request); }
+
+// M1: public, read-only connectivity probe. No CMS reads/writes, credentials or provider actions.
+import { response } from 'wix-http-functions';
+export function get_bsrHealth(request) {
+  return response({
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+      'X-Content-Type-Options': 'nosniff'
+    },
+    body: JSON.stringify({ ok: true, service: 'be-stem-ready-wix', contract: 'm1-v1' })
+  });
+}
