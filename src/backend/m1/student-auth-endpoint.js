@@ -30,7 +30,9 @@ export async function studentAuthPost(req){
  try{
   if(await secret('M1_STUDENT_AUTH_ENABLED')!=='1')return bad(503,'CONFIGURATION_REQUIRED');
   const names=['WIX_DEV_DATA_API_KEY','PARENT_AUTH_SECRET','STUDENT_AUTH_SECRET','RESEND_API_KEY','RESEND_TEST_RECIPIENT','PARENT_PREVIEW_VERIFIED_SENDER'];
-  const values=await Promise.all(names.map(secret));
+  // Reuse the actual Wix vault names; preserve independent identity keys.
+  const vaultNames={WIX_DEV_DATA_API_KEY:'DEV_DATA_API_KEY',RESEND_API_KEY:'BESTEMREADY_WixV2'};
+  const values=await Promise.all(names.map(name=>secret(vaultNames[name]||name)));
   let extra='';try{extra=(await getSecretValue('PARENT_PREVIEW_RECIPIENTS'))?.value??'';}catch{}
   // Compatibility parameters for the reused, preview-only identity implementation.
   const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',PARENT_PREVIEW_RECIPIENTS:extra,...Object.fromEntries(names.map((n,i)=>[n,values[i]]))};
