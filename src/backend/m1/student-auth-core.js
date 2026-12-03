@@ -1,16 +1,21 @@
 import {ensureStudentProgress,validCourse} from "./student-progress.js";
+import {saveLearningActivity} from "./student-progress-save.js";
 // Direct student-only HTTP operation boundary. All authority is resolved in Wix.
 const exact=(v,keys)=>!!v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const token=t=>typeof t==="string"&&/^[A-Za-z0-9_-]{43}$/.test(t);
 const deny=(status=401)=>({http:status,body:{ok:false,status:"SIGN_IN_REFUSED"}});
 const reply=(http,body)=>({http,body});
 export async function dispatchStudentAuth({input,proofToken="",studentToken="",context,db,emails,validEmail,reserveEmail}){
- if(!input||typeof input.action!=="string"||!["request","verify","list","sign-in","status","logout","progress-initialize"].includes(input.action))return deny(400);
+ if(!input||typeof input.action!=="string"||!["request","verify","list","sign-in","status","logout","progress-initialize","progress-save"].includes(input.action))return deny(400);
  const {action}=input;
- const keys=action==="progress-initialize"?["action","course"]:action==="request"?["action","email"]:action==="verify"?["action","email","code"]:action==="sign-in"?["action","studentId","pin"]:["action"];
+ const keys=action==="progress-save"?["action","course","event"]:action==="progress-initialize"?["action","course"]:action==="request"?["action","email"]:action==="verify"?["action","email","code"]:action==="sign-in"?["action","studentId","pin"]:["action"];
  if(!exact(input,keys)||(proofToken&&!token(proofToken))||(studentToken&&!token(studentToken)))return deny(400);
  const {identity,svc,locate,proof,familyFor,rate}=context;
  try{
+  if(action==="progress-save"){
+   const r=await saveLearningActivity({db,resolveStudent:()=>identity.resolveStudentSession(studentToken),course:input.course,event:input.event});
+   return reply(r.ok?200:r.status==="STUDENT_AUTH_REQUIRED"?401:r.status==="INVALID_INPUT"?400:r.status==="PROGRESS_CONFLICT"?409:503,r);
+  }
   if(action==="progress-initialize"){
    if(!validCourse(input.course))return deny(400);
    const r=await ensureStudentProgress({db,resolveStudent:()=>identity.resolveStudentSession(studentToken),course:input.course});
