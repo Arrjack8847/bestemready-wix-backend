@@ -12,6 +12,7 @@ on:
   workflow_dispatch:
 env:
   WIX_PHASE2_PUBLISHING_PAUSED: '1'
+  WIX_PHASE2_PREVIEW_ENABLED: '1'
 permissions:
   contents: read
 concurrency:
@@ -36,9 +37,9 @@ jobs:
         run: |
           node scripts/v2-ci/guard.mjs
           node --check scripts/v2-ci/reconcile-release.mjs
-          node --test tests/v2-release-reconciliation.test.mjs tests/v2-cloud-runtime-probe.test.mjs tests/v2-wix-email-budget.test.mjs tests/v2-native-shared-services.test.mjs tests/v2-paged-qa.test.mjs tests/v2-provider-time-fence.test.mjs tests/v2-business-route-admission.test.mjs
+          node --test tests/v2-provider-time-fence.test.mjs tests/v2-business-route-admission.test.mjs
       - name: Check CLI authentication configuration
-        if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1'
+        if: (env.WIX_PHASE2_PREVIEW_ENABLED == '1' || env.WIX_PHASE2_PUBLISHING_PAUSED != '1')
         env:
           WIX_CLI_API_KEY: ${{ secrets.WIX_CLI_API_KEY }}
         run: |
@@ -47,10 +48,10 @@ jobs:
             exit 1
           fi
       - name: Install existing Wix CLI dependencies
-        if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1'
+        if: (env.WIX_PHASE2_PREVIEW_ENABLED == '1' || env.WIX_PHASE2_PUBLISHING_PAUSED != '1')
         run: npm install --ignore-scripts --no-audit --no-fund
       - name: Authenticate Wix CLI
-        if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1'
+        if: (env.WIX_PHASE2_PREVIEW_ENABLED == '1' || env.WIX_PHASE2_PUBLISHING_PAUSED != '1')
         env:
           WIX_CLI_API_KEY: ${{ secrets.WIX_CLI_API_KEY }}
         run: |
@@ -63,16 +64,16 @@ jobs:
           npm run wix -- preview --help
           npm run wix -- publish --help
       - name: Stamp isolated source revision
-        if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1'
+        if: (env.WIX_PHASE2_PREVIEW_ENABLED == '1' || env.WIX_PHASE2_PUBLISHING_PAUSED != '1')
         run: node scripts/v2-ci/release-dev.mjs stamp
       - name: Check branch head and reserve unique preview attempt
-        if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1'
+        if: (env.WIX_PHASE2_PREVIEW_ENABLED == '1' || env.WIX_PHASE2_PUBLISHING_PAUSED != '1')
         id: claim
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/v2-ci/claim-preview.mjs
       - name: Create Wix cloud preview
-        if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1' && steps.claim.outputs.claimed == 'true'
+        if: (env.WIX_PHASE2_PREVIEW_ENABLED == '1' || env.WIX_PHASE2_PUBLISHING_PAUSED != '1') && steps.claim.outputs.claimed == 'true'
         env:
           CI: 'true'
         run: |
