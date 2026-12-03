@@ -161,7 +161,7 @@ async function diagnoseSandboxCheckout({secret,request,reference}){
   const history=Array.isArray(detail.payments)&&detail.payments.length?'HISTORY_NONEMPTY':Array.isArray(detail.payments)||terminalUnpaidHistory(observation)?'UNPAID_CONFIRMED':'HISTORY_UNCONFIRMED';
   return out('CHECKOUT_'+terminal+'_'+history,detailCode);
  }
- if(!sandboxCheckoutUrl(detail.url)){console.warn('M1_CHECKOUT_URL_FAILURE',sandboxCheckoutUrlFinding(detail.url));return out('CHECKOUT_URL_UNCONFIRMED',detailCode);}
+ if(!sandboxCheckoutUrl(detail.url)){const finding=sandboxCheckoutUrlFinding(detail.url);console.warn('M1_CHECKOUT_URL_FAILURE '+finding);return out('CHECKOUT_'+finding,detailCode);}
  if(detail.allow_repeated_payments!==false)return out('REPEAT_SETTING_UNCONFIRMED',detailCode);
  const v=validateEnrollmentPayment({reference,providerId},observation);
  return out(v.ok?'MATCH_COMPLETED':v.status==='PAYMENT_PENDING'?'MATCH_PENDING':'PAYMENT_EVIDENCE_UNCONFIRMED',detailCode);
