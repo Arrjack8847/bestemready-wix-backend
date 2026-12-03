@@ -1,3 +1,4 @@
+import {readProjectAccess,validAccessTarget} from "./project-access.js";
 import {readLevelProgress} from "./level-progression.js";
 import {studentLearning} from "./learning-session.js";
 import {checkinContext} from "./admin-checkins.js";
@@ -23,7 +24,7 @@ const sessionFieldsOnly=row=>Object.fromEntries(sessionFields.map(k=>[k,row[k]])
 const sameSession=(a,b)=>Boolean(a&&b&&sessionFields.every(k=>a[k]===b[k]));
 const reply=(http,status,more={})=>({http,body:{ok:http===200,status,...more}});
 const exact=(v,keys)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
-export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor,academicAdmission=studentLearning}){
+export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor,academicAdmission=studentLearning,projectAdmission=readProjectAccess}){
  async function readSession(token){
   if(!tokenOK(token))return null;
   const digest=crypto.sessionDigest(token),row=await db.get(S,digest),now=clock.now();
@@ -78,8 +79,18 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
      return {role:"student",environment:"private-preview",studentId:found.account.studentId};
     }catch{refusal=reply(503,"MEMBERSHIP_UNAVAILABLE");return null;}
    };
+   const resolveFor=target=>async()=>{
+    const actor=await resolveActive();if(!actor)return null;
+    const decision=await projectAdmission({db,actor,target});
+    if(!decision.ok){refusal=reply(decision.status==="INVALID_INPUT"?400:decision.status==="PROGRESSION_UNAVAILABLE"||decision.status==="PROGRESSION_CHANGED"?503:403,decision.status);return null;}
+    const fresh=await resolveActive();return fresh?.studentId===actor.studentId?fresh:null;
+   };
+   if(input?.action==="nickname-project-access"){
+    if(!exact(input,["action","target"])||!validAccessTarget(input.target))return reply(400,"INVALID_INPUT");
+    return await resolveFor(input.target)()?reply(200,"PROJECT_ACCESS_GRANTED"):refusal??reply(403,"STUDENT_AUTH_REQUIRED");
+   }
    if(["nickname-quiz-start","nickname-quiz-submit"].includes(input?.action)){
-    const r=await createQuizService({db,resolveStudent:resolveActive,rate,clock:clock.now,newVersion:crypto.newVersion})(input);
+    const r=await createQuizService({db,resolveStudent:resolveFor({kind:"quiz",projectId:input.projectId}),rate,clock:clock.now,newVersion:crypto.newVersion})(input);
     return refusal??r;
    }
    if(input?.action==="nickname-course-select"&&exact(input,["action","course"])){
@@ -90,7 +101,7 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
    if(input?.action==="nickname-progress-save"&&exact(input,["action","course","event"])){
     // S6 saves learning/building only. Client-reported quiz scores are not accepted on this identity until S8.
     if(!["visit","finish"].includes(input.event?.kind))return reply(400,"INVALID_INPUT");
-    const result=await saveLearningActivity({db,resolveStudent:resolveActive,course:input.course,event:input.event,clock:clock.now,newVersion:crypto.newVersion});
+    const result=await saveLearningActivity({db,resolveStudent:resolveFor({kind:input.event.mode,projectId:input.event.projectId}),course:input.course,event:input.event,clock:clock.now,newVersion:crypto.newVersion});
     return refusal??{http:result.ok?200:result.status==="INVALID_INPUT"?400:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="PROGRESS_CONFLICT"?409:503,body:result};
    }
    if(input?.action==="nickname-level-progress"){
