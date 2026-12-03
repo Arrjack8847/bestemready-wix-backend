@@ -6,7 +6,7 @@ const exact=(v,keys)=>!!v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v
 const token=t=>typeof t==="string"&&/^[A-Za-z0-9_-]{43}$/.test(t);
 const deny=(status=401)=>({http:status,body:{ok:false,status:"SIGN_IN_REFUSED"}});
 const reply=(http,body)=>({http,body});
-export async function dispatchStudentAuth({input,proofToken="",studentToken="",context,db,emails,validEmail,reserveEmail}){
+export async function dispatchStudentAuth({input,proofToken="",studentToken="",context,db,emails,openEmail=false,validEmail,reserveEmail}){
  if(!input||typeof input.action!=="string"||!["request","verify","list","sign-in","status","logout","progress-initialize","progress-save","progress-read"].includes(input.action))return deny(400);
  const {action}=input;
  const keys=action==="progress-read"?["action"] :action==="progress-save"?["action","course","event"]:action==="progress-initialize"?["action","course"]:action==="request"?["action","email"]:action==="verify"?["action","email","code"]:action==="sign-in"?["action","studentId","pin"]:["action"];
@@ -47,7 +47,7 @@ export async function dispatchStudentAuth({input,proofToken="",studentToken="",c
   if(action==="request"||action==="verify"){
    if(typeof input.email!=="string")return deny(400);
    const email=input.email.trim().toLowerCase();
-   if(!validEmail(email)||!emails.includes(email))return deny(403);
+   if(!validEmail(email)||(!openEmail&&!emails.includes(email)))return deny(403);
    const candidate=svc(email,true);
    if(action==="request"){
     const limited=await reserveEmail(email);if(limited)return reply(429,{ok:false,status:limited});
