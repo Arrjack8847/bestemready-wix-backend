@@ -15,7 +15,10 @@ export function createNicknameIdentity({db,crypto,clock,rate}){
   if(!row||row.sessionDigest!==digest||!/^s1-[a-f0-9]{64}$/.test(row.accountId??"")||!idOK(row.studentId)||!versionOK(row.stateVersion)||!versionOK(row.accountVersion)||!Number.isSafeInteger(row.createdAt)||row.createdAt>now||row.expiresAt!==row.createdAt+TTL||row.expiresAt<=now||row.revokedAt!==0)return null;
   const account=await db.get(A,row.accountId);
   if(!validAccount(account,row.accountId)||account.studentId!==row.studentId||account.stateVersion!==row.accountVersion)return null;
-  return {row,account};
+  // Recheck session after account lookup, so a concurrent logout cannot revive a stale read.
+  const fresh=await db.get(S,digest);
+  if(!fresh||Object.keys(row).some(k=>fresh[k]!==row[k])||fresh.expiresAt<=clock.now())return null;
+  return {row:fresh,account};
  }
  async function revoke(token){
   if(!tokenOK(token))return;
@@ -25,10 +28,11 @@ export function createNicknameIdentity({db,crypto,clock,rate}){
    if(!row)return;
    if(row.sessionDigest!==digest||!versionOK(row.stateVersion))throw Error("SESSION_INVALID");
    if(Number.isSafeInteger(row.revokedAt)&&row.revokedAt>0)return;
-   const next={...row,revokedAt:clock.now(),stateVersion:crypto.newVersion()};
+   const revokedAt=clock.now();if(row.revokedAt!==0||!Number.isSafeInteger(revokedAt)||revokedAt<=0)throw Error("SESSION_INVALID");
+   const next={...row,revokedAt,stateVersion:crypto.newVersion()};
    if(await db.replaceIfVersion(S,digest,row.stateVersion,next)===true){
     const saved=await db.get(S,digest);
-    if(saved?.sessionDigest===digest&&saved.revokedAt===next.revokedAt&&saved.stateVersion===next.stateVersion)return;
+    if(saved?.sessionDigest===digest&&Object.keys(next).every(k=>saved[k]===next[k]))return;
     throw Error("REVOCATION_UNCONFIRMED");
    }
   }
