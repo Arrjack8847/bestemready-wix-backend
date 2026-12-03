@@ -21,13 +21,21 @@ async function initial(db,crypto,parentId,now){
  return {row,p};
 }
 const checkoutStatus=p=>p.status==="reserved"?"reconciliation-required":p.status==="bound"?"checkout-pending":"verified-not-applied";
-export async function paymentDetail({db,crypto,clock,parentId}){
+function closedProof(p,now){
+ const t=p?.terminalProof;
+ if(p?.status!=="reserved"||!t)return null;
+ if(!id(t.providerId)||!["expired","canceled"].includes(t.status)||!stamp(t.observedAt)||t.observedAt<p.createdAt||t.observedAt>now)throw Error("INVALID_CLOSED_PROOF");
+ return t;
+}
+function closedTx(p,t){return tx({...p,providerId:t.providerId,verifiedAt:t.observedAt},"initial","closed-unpaid");}
+export async function paymentDetail({db,crypto,clock,parentId,includeArchives=true}){
  const owner=await db.get("Parents",parentId);if(!fixture(owner,parentId))throw Error("INVALID_PARENT");
  const now=clock.now(),{row,p}=await initial(db,crypto,parentId,now);
  const result={parentId,nickname:null,transactions:[]};
  let g=null,gkey=null,ledger=null,a=null;
  if(p){
-  result.transactions.push(tx(p,"initial",checkoutStatus(p)));
+  const terminal=closedProof(p,now);
+  result.transactions.push(terminal?closedTx(p,terminal):tx(p,"initial",checkoutStatus(p)));
   if(p.status==="verified"){
    const studentId="qa-j2-"+crypto.identityDigest("m1-p7-paid-child",p.reference);
    gkey="membership-m1-"+crypto.identityDigest("m1-initial-membership-v1",studentId);g=await db.get(C,gkey);
@@ -46,8 +54,23 @@ export async function paymentDetail({db,crypto,clock,parentId}){
    }
   }
  }
+ const archives=[];
+ if(includeArchives&&p){
+  let previous=p.previousClosedReference,after=p.createdAt;
+  const seen=new Set([p.reference]);
+  while(previous!==undefined){
+   if(!/^p5-[a-f0-9]{32}$/.test(previous)||seen.has(previous)||archives.length>=100)throw Error("INVALID_CHECKOUT_HISTORY");
+   seen.add(previous);
+   const archiveKey="p5-closed-"+crypto.identityDigest("m1-p5-closed-checkout",previous);
+   const saved=await db.get(C,archiveKey),v=decode(saved),original=v.original,t=closedProof(original,now);
+   if(v.scope!=="m1-p5-closed-checkout-v1"||v.parentId!==parentId||v.reference!==previous||v.amountMinor!==36000||v.currency!=="MYR"||!t||v.status!==t.status||v.providerId!==t.providerId||original.scope!==scope||original.parentId!==parentId||original.reference!==previous||original.amountMinor!==36000||original.currency!=="MYR"||original.termsVersion!==CHECKOUT_TERMS||!stamp(original.createdAt)||t.observedAt>after||original.paymentId!=null||original.providerId!=null)throw Error("INVALID_CHECKOUT_ARCHIVE");
+   archives.push({key:archiveKey,row:saved,transaction:closedTx(original,t)});
+   previous=original.previousClosedReference;after=original.createdAt;
+  }
+  for(const entry of archives)if(JSON.stringify(entry.row)!==JSON.stringify(await db.get(C,entry.key)))throw Error("PAYMENTS_CHANGED");
+ }
  if(JSON.stringify(row)!==JSON.stringify(await db.get(C,key(crypto,parentId)))||gkey&&JSON.stringify(g)!==JSON.stringify(await db.get(C,gkey))||ledger&&JSON.stringify(ledger.row)!==JSON.stringify(await db.get(C,ledger.key))||a&&JSON.stringify(a)!==JSON.stringify(await account(db,a.accountId))||!fixture(await db.get("Parents",parentId),parentId))throw Error("PAYMENTS_CHANGED");
- return {...result,transactions:result.transactions.reverse()};
+ return {...result,transactions:[...result.transactions.reverse(),...archives.map(x=>x.transaction)]};
 }
 export async function adminPayments({input,db,clock,resolveStaff,membershipCryptoFor}){
  const list=input?.action==="payment-families",detail=input?.action==="payment-family-detail";
@@ -57,7 +80,7 @@ export async function adminPayments({input,db,clock,resolveStaff,membershipCrypt
  const crypto=await membershipCryptoFor(),now=clock.now();
  let result;
  if(list){const first=await db.listPreviewPaymentParents(input.page);if(!Number.isSafeInteger(first.total)||first.total<0||!Array.isArray(first.items)||first.items.length!==Math.min(10,Math.max(0,first.total-(input.page-1)*10))||new Set(first.items).size!==first.items.length||!first.items.every(child))throw Error("INVALID_DIRECTORY");
- const items=await Promise.all(first.items.map(async parentId=>{try{const d=await paymentDetail({db,crypto,clock,parentId});return {parentId,nickname:d.nickname,latest:d.transactions[0]??null,available:true};}catch{return {parentId,nickname:null,latest:null,available:false};}}));
+ const items=await Promise.all(first.items.map(async parentId=>{try{const d=await paymentDetail({db,crypto,clock,parentId,includeArchives:false});return {parentId,nickname:d.nickname,latest:d.transactions[0]??null,available:true};}catch{return {parentId,nickname:null,latest:null,available:false};}}));
  if(JSON.stringify(first)!==JSON.stringify(await db.listPreviewPaymentParents(input.page)))return fail("PAYMENT_DIRECTORY_CHANGED");
  result={ok:true,status:"PAYMENT_FAMILIES",page:input.page,total:first.total,observedAt:now,items};
  }else{const d=await paymentDetail({db,crypto,clock,parentId:input.parentId});result={ok:true,status:"PAYMENT_FAMILY_DETAIL",observedAt:clock.now(),...d};}
