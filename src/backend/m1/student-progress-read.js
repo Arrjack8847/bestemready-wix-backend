@@ -9,7 +9,7 @@ const uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9
 const validIds=(v,allowed)=>Array.isArray(v)&&v.every(x=>allowed.has(x))&&new Set(v).size===v.length;
 const time=v=>Number.isSafeInteger(v)&&v>0;
 const quiz=q=>q&&learning.has(q.projectId)&&uuid(q.attemptId)&&Number.isInteger(q.score)&&q.score>=0&&q.score<=5&&q.total===5&&q.scorePercent===q.score*20&&((q.verification==="client-reported"&&q.status===(q.score>=4?"reported-pass":"reported-retry"))||(q.verification==="server-verified"&&q.status===(q.score>=4?"passed":"failed")&&typeof q.answerDigest==="string"&&/^[a-f0-9]{64}$/.test(q.answerDigest)))&&time(q.submittedAt);
-function view(row,id,course){
+export function view(row,id,course){
  const available=course==="robot",totalLessons=available?learning.size:0,totalProjects=available?building.size:0;
  const blank={course,available,totalLessons,totalProjects,completedLessonIds:[],completedProjectIds:[],currentLessonId:"",quizResults:[],completionPercent:available?0:null,lastActivityAt:null,completionTimes:{},resumeActivity:null};
  if(row===null)return blank;

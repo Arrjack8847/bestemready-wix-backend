@@ -4,6 +4,8 @@ import {elevate} from 'wix-auth';
 import {response} from 'wix-http-functions';
 import {createWixStore} from './parent-auth/wix-store.js';
 import {resolveOverviewStaff,readAdminOverview} from './admin-overview.js';
+import {dispatchAdminStudents} from './admin-students.js';
+import {createAuthCrypto} from './parent-auth/secure-auth-transport.js';
 const getSecret=elevate(secrets.getSecretValue);
 const secret=async n=>{const r=await getSecret(n);if(typeof r?.value!=='string'||!r.value.trim())throw Error('CONFIGURATION_REQUIRED');return r.value;};
 const header=(req,name)=>{const v=Object.entries(req.headers||{}).filter(([k])=>k.toLowerCase()===name).map(([,v])=>v);return v.length===1&&typeof v[0]==='string'?v[0]:'';};
@@ -16,7 +18,10 @@ export async function adminOverviewPost(req){
   if(!await resolveStaff())return reply(403,{ok:false,status:'ADMIN_ACCESS_REQUIRED'});
   const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',WIX_DEV_DATA_API_KEY:await secret('DEV_DATA_API_KEY')};
   const request=(url,o)=>fetch(url,{method:o.method,headers:o.headers,...(o.body===undefined?{}:{body:o.body}),redirect:'error',timeout:10000});
-  const result=await readAdminOverview({db:createWixStore(env,request),clock:{now:()=>Date.now()},resolveStaff});
-  return reply(result.ok?200:result.status==='ADMIN_ACCESS_REQUIRED'?403:409,result);
+  const raw=await req.body.text();if(typeof raw!=='string'||raw.length>1024)return reply(400,{ok:false,status:'INVALID_INPUT'});
+  let input;try{input=JSON.parse(raw);}catch{return reply(400,{ok:false,status:'INVALID_INPUT'});}
+  const db=createWixStore(env,request),clock={now:()=>Date.now()};
+  const result=input&&typeof input==='object'&&!Array.isArray(input)&&Object.keys(input).length===0?await readAdminOverview({db,clock,resolveStaff}):await dispatchAdminStudents({input,db,clock,resolveStaff,membershipCryptoFor:async()=>createAuthCrypto({...env,PARENT_AUTH_SECRET:await secret('PARENT_AUTH_SECRET')})});
+  return reply(result.ok?200:result.status==='ADMIN_ACCESS_REQUIRED'?403:result.status==='INVALID_INPUT'?400:409,result);
  }catch{return reply(503,{ok:false,status:'ADMIN_OVERVIEW_UNAVAILABLE'});}
 }
