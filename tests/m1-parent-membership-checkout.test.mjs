@@ -220,3 +220,42 @@ test("B7.5 interrupted renewal recovers existing payment without creating a seco
  assert.equal((await call(verify)).body.expiresAt,done.body.expiresAt);
  assert.equal(posts,1);
 });
+
+test("B8.2 bound initial checkout expires unpaid and only explicit creation replaces it",async()=>{
+ const f=setup();let reference,posts=0,status="expired",payments=[];
+ const providerFor=async()=>async ref=>{posts++;reference=ref;return {providerId:"test-"+posts,checkoutUrl:url};};
+ await dispatchParentCheckout({...f,input,providerFor});
+ const original=reference;
+ const lookupFor=async()=>async providerId=>evidence(reference,{id:providerId,status,payments});
+ const call=action=>dispatchParentCheckout({...f,input:action,providerFor,lookupFor});
+ assert.equal((await call(verification)).body.status,"CHECKOUT_AVAILABLE");assert.equal(posts,1);
+ payments=[{id:"late-payment",status:"succeeded"}];
+ assert.equal((await call(input)).body.status,"RECONCILIATION_REQUIRED");assert.equal(posts,1);
+ payments=[];
+ assert.equal((await call(input)).body.status,"PAYMENT_PENDING");assert.equal(posts,2);assert.notEqual(reference,original);
+ const records=[...f.rows.values()].filter(x=>x.stateJson).map(x=>JSON.parse(x.stateJson));
+ assert.equal(records.find(x=>x.scope==="m1-p5-closed-checkout-v1").original.status,"bound");
+});
+test("B8.2 expired unpaid renewal preserves dates and archives before replacement",async()=>{
+ const f=setup();let initialRef,renewalRef,posts=0,payments=[],status="expired";
+ const sc=createStudentAuthCrypto({VERCEL_ENV:"preview",STUDENT_AUTH_SECRET:"0123456789abcdef".repeat(4)});
+ const initialLookup=async()=>async()=>evidence(initialRef);
+ await dispatchParentCheckout({...f,input,providerFor:async()=>async ref=>{initialRef=ref;return {providerId:"test-1",checkoutUrl:url};}});
+ await dispatchParentCheckout({...f,input:{action:"parent-student-details",name:"Test Student",birthYear:2015},lookupFor:initialLookup});
+ assert.equal((await dispatchParentCheckout({...f,input:{action:"parent-student-enroll",nickname:"ExpiryRenewal",pin:"394827",confirmPin:"394827"},lookupFor:initialLookup,studentCryptoFor:async()=>sc})).body.status,"STUDENT_ENROLLED");
+ const grant=JSON.parse([...f.rows].find(([k])=>k.startsWith("SandboxBillingState/membership-m1-"))[1].stateJson);
+ const providerFor=async()=>async ref=>{posts++;renewalRef=ref;return {providerId:"renew-"+posts,checkoutUrl:url};};
+ const lookupFor=async()=>async providerId=>evidence(renewalRef,{id:providerId,status,payments});
+ const call=input=>dispatchParentCheckout({...f,input,providerFor,lookupFor});
+ const create={action:"parent-renewal-create",accepted:true,expectedExpiresAt:grant.expiresAt},verify={action:"parent-renewal-verify"};
+ assert.equal((await call(create)).body.status,"RENEWAL_PENDING");
+ const oldRef=renewalRef;
+ assert.equal((await call(verify)).body.status,"RENEWAL_AVAILABLE");assert.equal(posts,1);
+ payments=[{id:"late-payment",status:"succeeded"}];
+ assert.equal((await call(create)).body.status,"RECONCILIATION_REQUIRED");assert.equal(posts,1);
+ payments=[];
+ assert.equal((await call(create)).body.status,"RENEWAL_PENDING");assert.equal(posts,2);assert.notEqual(oldRef,renewalRef);
+ const ledger=JSON.parse([...f.rows].find(([k])=>k.startsWith("SandboxBillingState/membership-m4-"))[1].stateJson);
+ assert.equal(ledger.history.length,0);assert.equal(ledger.closed.length,1);assert.equal(ledger.closed[0].reference,oldRef);
+ assert.equal((await call({action:"parent-renewal-status"})).body.expiresAt,grant.expiresAt);
+});
