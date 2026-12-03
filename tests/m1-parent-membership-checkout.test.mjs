@@ -105,3 +105,24 @@ test("B4 completed recovery still requires verified payment evidence and durable
  assert.equal(records.filter(x=>x.status==="verified").length,1);
  assert.equal([...f.rows.keys()].some(k=>k.startsWith("Membership")||k.startsWith("Children/")),false);
 });
+
+test("B5: merchant proof uses the same authenticated business list and exact request, not assumed ownership",async()=>{
+ const reference="p5-"+"e".repeat(32),providerId="existing-request",merchant="merchant-qa";
+ const provider={id:providerId,reference_number:reference,currency:"MYR",amount:"360.00",status:"pending"};
+ const reservation={reference,providerId};
+ for(const mode of ["match","wrong-account","missing-list","other-id","duplicate","explicit-mismatch","partial"]){
+  const calls=[];
+  const lookup=createSandboxPaymentLookup({apiKey:"test",merchant,request:async(u,o)=>{
+   const x=new URL(u);calls.push(x.pathname);assert.equal(x.origin,"https://api.sandbox.hit-pay.com");assert.equal(o.method,"GET");assert.equal(o.headers["X-BUSINESS-API-KEY"],"test");
+   if(x.pathname.endsWith("/"+providerId))return new Response(JSON.stringify({...provider,...(mode==="explicit-mismatch"?{business_id:"other"}:{})}));
+   if(x.pathname==="/v1/locations")return new Response(JSON.stringify({data:[{business_id:mode==="wrong-account"?"other":merchant}]}));
+   assert.equal(x.searchParams.get("search"),reference);
+   const data=mode==="missing-list"?[]:mode==="other-id"?[{id:"different",reference_number:reference}]:mode==="duplicate"?[{id:providerId,reference_number:reference},{id:"other",reference_number:reference}]:[{id:providerId,reference_number:reference}];
+   return new Response(JSON.stringify({data,last_page:mode==="partial"?2:1,total:data.length}));
+  }});
+  const observation=await lookup(providerId);
+  assert.equal(validateEnrollmentPayment(reservation,observation).status,mode==="match"?"PAYMENT_PENDING":"PAYMENT_REVIEW_REQUIRED");
+  if(mode==="explicit-mismatch")assert.equal(calls.length,1);
+ }
+ assert.equal(validateEnrollmentPayment(reservation,{merchant,provider}).status,"PAYMENT_REVIEW_REQUIRED");
+});
