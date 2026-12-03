@@ -11,7 +11,7 @@ test('signed invocation binds exact method, operation, payload, session and rele
  assert.equal(verifyNativeBusinessInvocation({key,envelope,revision,origin,now:now+30001}),false);
 });
 test('rejects unlisted routes, oversized content, malformed cookies and polluted query',()=>{
- for(const change of [{operation:'admin/delete-all'},{payload:{body:{text:'x'.repeat(16400)}}},{sessionCookie:'session=unsafe'},{payload:{body:[],query:{}}},{method:'GET',operation:'booking/slots',payload:{query:{day:['2026-12-03']}}}])assert.throws(()=>createNativeBusinessInvocation({...args,...change}),/BUSINESS_INVOCATION_REQUIRED/);
+ for(const change of [{operation:'admin/delete-all'},{payload:{body:{text:'x'.repeat(16400)}}},{sessionCookie:'session=unsafe'},{payload:{body:[],query:{}}},{payload:{body:JSON.parse('{"__proto__":{"role":"admin"}}')}},{payload:{body:{value:NaN}}},{method:'GET',operation:'booking/slots',payload:{query:{day:['2026-12-03']}}}])assert.throws(()=>createNativeBusinessInvocation({...args,...change}),/BUSINESS_INVOCATION_REQUIRED/);
  const read=createNativeBusinessInvocation({...args,method:'GET',operation:'booking/slots',payload:{query:{day:'2026-12-03'}}});
  assert.equal(verifyNativeBusinessInvocation({key,envelope:read,revision,origin,now}),true);
 });

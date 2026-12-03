@@ -1,149 +1,149 @@
+(node:12) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/account-service.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /workspace/scratch/adf2de40aed5/backend/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ unverified parent, prepayment and sibling separation (17.261768ms)
+✔ concurrent normalized nickname uniqueness (1.675436ms)
+✔ registration continuation does not duplicate (1.961568ms)
+✔ nickname-only login, isolated sessions, signout and expiry (5.054144ms)
+✔ rate reservation before concurrent verification (3.148172ms)
+✔ duplicate provider reconciliation and cross-student payment refusal (1.284862ms)
+✔ unverified or mismatched payment fails closed (0.993838ms)
+✔ refund approval audited and idempotent, no provider refund (10.383661ms)
+✔ manual renewal reservation is parent scoped and existing history retained (8.797267ms)
+✔ early renewal overlapping period remains blocked (1.626891ms)
+✔ authenticated student profile exposes only persisted metadata and enrollment time (1.396552ms)
+✔ shared nickname reservation is required for cloud-style registration across independent stores (1.037121ms)
+✔ missing or uncertain nickname claim never creates a student (0.831619ms)
+✔ nickname claim is not attempted before payment or for an unauthorized proof (0.39961ms)
 (node:13) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/account-service.js is not specified and it doesn't parse as CommonJS.
 Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
 To eliminate this warning, add "type": "module" to /workspace/scratch/adf2de40aed5/backend/package.json.
 (Use `node --trace-warnings ...` to show where the warning was created)
-✔ unverified parent, prepayment and sibling separation (13.86769ms)
-✔ concurrent normalized nickname uniqueness (1.204635ms)
-✔ registration continuation does not duplicate (1.67595ms)
-✔ nickname-only login, isolated sessions, signout and expiry (3.514714ms)
-✔ rate reservation before concurrent verification (2.868156ms)
-✔ duplicate provider reconciliation and cross-student payment refusal (1.08196ms)
-✔ unverified or mismatched payment fails closed (0.343261ms)
-✔ refund approval audited and idempotent, no provider refund (0.79412ms)
-✔ manual renewal reservation is parent scoped and existing history retained (4.915545ms)
-✔ early renewal overlapping period remains blocked (0.87518ms)
-✔ authenticated student profile exposes only persisted metadata and enrollment time (0.95648ms)
-✔ shared nickname reservation is required for cloud-style registration across independent stores (0.882636ms)
-✔ missing or uncertain nickname claim never creates a student (0.58898ms)
-✔ nickname claim is not attempted before payment or for an unauthorized proof (2.07175ms)
-(node:14) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/account-service.js is not specified and it doesn't parse as CommonJS.
+✔ lost checkout response is recovered by lookup only; settlement and completion require persisted evidence (16.126915ms)
+✔ stale version, wrong attempt, unknown policy and malformed command rejected before effects (1.11506ms)
+✔ paid state without processed settlement cannot release completion or fabricate success (2.983811ms)
+✔ revocation after provider operation blocks checkout URL disclosure (3.560309ms)
+✔ native HTTP protects origin and cookie; no-store fixture response; rejects duplicate cookies (18.668622ms)
+✔ repeated registration begin returns the same awaiting-payment attempt without creating another account or attempt (2.827312ms)
+(node:19) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/booking-fixture.js is not specified and it doesn't parse as CommonJS.
 Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
 To eliminate this warning, add "type": "module" to /workspace/scratch/adf2de40aed5/backend/package.json.
 (Use `node --trace-warnings ...` to show where the warning was created)
-✔ lost checkout response is recovered by lookup only; settlement and completion require persisted evidence (22.694909ms)
-✔ stale version, wrong attempt, unknown policy and malformed command rejected before effects (1.086831ms)
-✔ paid state without processed settlement cannot release completion or fabricate success (1.908957ms)
-✔ revocation after provider operation blocks checkout URL disclosure (7.520191ms)
-✔ native HTTP protects origin and cookie; no-store fixture response; rejects duplicate cookies (15.347859ms)
-✔ repeated registration begin returns the same awaiting-payment attempt without creating another account or attempt (2.155815ms)
-(node:15) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/booking-fixture.js is not specified and it doesn't parse as CommonJS.
+✔ MYT weekdays, breaks and hours (3.642958ms)
+✔ three-day boundary (0.925729ms)
+✔ normalized nickname (0.504062ms)
+✔ six concurrent requests never exceed capacity (11.133252ms)
+✔ idempotency, changed request and private access (0.986851ms)
+✔ unlimited separated bookings; adjacent pending (1.380166ms)
+✔ exact cancellation boundary, late cancellation, suspension and excuse (4.756919ms)
+✔ ten-minute arrival grace and expiry (1.096349ms)
+✔ uncertain CAS is not blindly retried (0.946043ms)
+(node:20) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/booking-fixture.js is not specified and it doesn't parse as CommonJS.
 Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
 To eliminate this warning, add "type": "module" to /workspace/scratch/adf2de40aed5/backend/package.json.
 (Use `node --trace-warnings ...` to show where the warning was created)
-✔ MYT weekdays, breaks and hours (2.828005ms)
-✔ three-day boundary (0.674466ms)
-✔ normalized nickname (0.517941ms)
-✔ six concurrent requests never exceed capacity (5.643154ms)
-✔ idempotency, changed request and private access (0.543991ms)
-✔ unlimited separated bookings; adjacent pending (0.589895ms)
-✔ exact cancellation boundary, late cancellation, suspension and excuse (4.997552ms)
-✔ ten-minute arrival grace and expiry (0.734046ms)
-✔ uncertain CAS is not blindly retried (0.648737ms)
-(node:16) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/booking-fixture.js is not specified and it doesn't parse as CommonJS.
+✔ waitlist order pending; no invented automatic offer (10.316605ms)
+✔ one reserved offer, own acceptance, replay and capacity (3.465226ms)
+✔ offer expires exactly after thirty minutes (3.39211ms)
+✔ walk-in admin-only and capacity checked (1.073334ms)
+✔ account-bound check-in and unresolved timer blocked (2.3371ms)
+✔ explicit fixture timer, concurrent device claim, revoke (2.0645ms)
+✔ shorten learning session, extension pending and exact expiry (1.235767ms)
+✔ direct booking competes with unexpired offer in same CAS store (2.400001ms)
+(node:26) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/cloud-business-wire.js is not specified and it doesn't parse as CommonJS.
 Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
 To eliminate this warning, add "type": "module" to /workspace/scratch/adf2de40aed5/backend/package.json.
 (Use `node --trace-warnings ...` to show where the warning was created)
-✔ waitlist order pending; no invented automatic offer (6.315469ms)
-✔ one reserved offer, own acceptance, replay and capacity (3.583619ms)
-✔ offer expires exactly after thirty minutes (2.504133ms)
-✔ walk-in admin-only and capacity checked (8.416282ms)
-✔ account-bound check-in and unresolved timer blocked (2.058652ms)
-✔ explicit fixture timer, concurrent device claim, revoke (2.260886ms)
-✔ shorten learning session, extension pending and exact expiry (1.653199ms)
-✔ direct booking competes with unexpired offer in same CAS store (2.276678ms)
-(node:18) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/cloud-business-wire.js is not specified and it doesn't parse as CommonJS.
+✔ native route request is bound to exact method, operation, revision, origin and freshness (5.218363ms)
+✔ authentic business routes receive signed hold, never a business success or provider action (1.497973ms)
+(node:27) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/v2-learning-ledger.js is not specified and it doesn't parse as CommonJS.
 Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
 To eliminate this warning, add "type": "module" to /workspace/scratch/adf2de40aed5/backend/package.json.
 (Use `node --trace-warnings ...` to show where the warning was created)
-✔ native route request is bound to exact method, operation, revision, origin and freshness (4.418439ms)
-✔ authentic business routes receive signed hold, never a business success or provider action (2.326269ms)
-(node:23) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/v2-learning-ledger.js is not specified and it doesn't parse as CommonJS.
+✔ canonical-shaped grant, membership, attendance and device are mandatory (18.745659ms)
+✔ checkpoint recovery across service recreation and stale version or cross-student rejection (2.991345ms)
+✔ lost mutation receipt reconciles by same command and no duplicate checkpoint (4.784885ms)
+✔ authority fence conflict never writes progress (1.263954ms)
+✔ verified activity only, duplicate evidence no extra completion and no client completion flag (2.360816ms)
+✔ quiz resume restores same five questions without answers, server grade persists and repeat is idempotent (7.26379ms)
+✔ failed quiz may retry; version drift blocks scoring without discarding history (3.436326ms)
+✔ Final Build requires prerequisites and server approval before next level unlock (9.941036ms)
+✔ expired Final Build cannot submit, new retry and admin rejection do not unlock (3.848116ms)
+✔ membership expiry preserves private academic history but blocks protected resume (2.344448ms)
+✔ rewards pending by default; fixture repeat scope prevents repeated easy awards (0.601124ms)
+✔ rank and credential publication gated; approved fictional projection contains only nickname rank points (0.835687ms)
+✔ quiz draft operation stays disabled unless explicitly approved and restores individual answers (2.604583ms)
+✔ course read consumes fresh canonical authority and exact level eligibility (1.257429ms)
+✔ existing diagrams and slide review survive selection; protected Final Build crop only while active (3.996363ms)
+✔ all six levels unlock sequentially only after each complete academic requirement and staff pass (52.544002ms)
+✔ Final Build start and submission respect both exclusive grant and membership boundaries (1.463183ms)
+✔ assigned navigation and history are private, resume pending inspection and reveal no unsubmitted quiz answers (3.581764ms)
+(node:34) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/v2-learning-rules.js is not specified and it doesn't parse as CommonJS.
 Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
 To eliminate this warning, add "type": "module" to /workspace/scratch/adf2de40aed5/backend/package.json.
 (Use `node --trace-warnings ...` to show where the warning was created)
-✔ canonical-shaped grant, membership, attendance and device are mandatory (8.66291ms)
-✔ checkpoint recovery across service recreation and stale version or cross-student rejection (5.973472ms)
-✔ lost mutation receipt reconciles by same command and no duplicate checkpoint (1.42974ms)
-✔ authority fence conflict never writes progress (0.584267ms)
-✔ verified activity only, duplicate evidence no extra completion and no client completion flag (1.732342ms)
-✔ quiz resume restores same five questions without answers, server grade persists and repeat is idempotent (5.465748ms)
-✔ failed quiz may retry; version drift blocks scoring without discarding history (2.5122ms)
-✔ Final Build requires prerequisites and server approval before next level unlock (11.9986ms)
-✔ expired Final Build cannot submit, new retry and admin rejection do not unlock (7.543799ms)
-✔ membership expiry preserves private academic history but blocks protected resume (1.605028ms)
-✔ rewards pending by default; fixture repeat scope prevents repeated easy awards (0.539993ms)
-✔ rank and credential publication gated; approved fictional projection contains only nickname rank points (0.636808ms)
-✔ quiz draft operation stays disabled unless explicitly approved and restores individual answers (2.163669ms)
-✔ course read consumes fresh canonical authority and exact level eligibility (2.091354ms)
-✔ existing diagrams and slide review survive selection; protected Final Build crop only while active (1.68656ms)
-✔ all six levels unlock sequentially only after each complete academic requirement and staff pass (48.549297ms)
-✔ Final Build start and submission respect both exclusive grant and membership boundaries (2.176532ms)
-✔ assigned navigation and history are private, resume pending inspection and reveal no unsubmitted quiz answers (6.224168ms)
-(node:25) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/v2-learning-rules.js is not specified and it doesn't parse as CommonJS.
+✔ grant rejects unauthenticated, remote, revoked, expired, wrong device and sibling (1.437796ms)
+✔ quiz selection is five unique items with no private fields before submit (1.400189ms)
+✔ 4/5 passes, 3/5 fails, explanations only after grading and extra answers rejected (2.124185ms)
+✔ checkpoint is scoped to student, resource and version and never regresses (0.492734ms)
+✔ Final Build selects only registered variant and uses authoritative 15 minute deadline (0.824852ms)
+✔ student cannot approve, physical admin decision is mandatory and versioned (0.460481ms)
+✔ required activity evidence and approved same-student Final Build gate level completion (0.459087ms)
+✔ unapproved rewards disabled; repeated source has stable unique key across policy versions (0.342661ms)
+(node:45) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/wix-native-attestation.js is not specified and it doesn't parse as CommonJS.
 Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
 To eliminate this warning, add "type": "module" to /workspace/scratch/adf2de40aed5/backend/package.json.
 (Use `node --trace-warnings ...` to show where the warning was created)
-✔ grant rejects unauthenticated, remote, revoked, expired, wrong device and sibling (1.854473ms)
-✔ quiz selection is five unique items with no private fields before submit (1.59641ms)
-✔ 4/5 passes, 3/5 fails, explanations only after grading and extra answers rejected (4.278496ms)
-✔ checkpoint is scoped to student, resource and version and never regresses (0.384779ms)
-✔ Final Build selects only registered variant and uses authoritative 15 minute deadline (0.727988ms)
-✔ student cannot approve, physical admin decision is mandatory and versioned (0.526514ms)
-✔ required activity evidence and approved same-student Final Build gate level completion (0.539901ms)
-✔ unapproved rewards disabled; repeated source has stable unique key across policy versions (0.461999ms)
-(node:30) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/wix-native-attestation.js is not specified and it doesn't parse as CommonJS.
+✔ signed native proof requires independent local and REST witnesses and anchors (14.39015ms)
+✔ wrong challenge or site-local witness prevents all subsequent storage reads (0.884007ms)
+✔ REST witness or either anchor mismatch fails closed (5.545125ms)
+(node:76) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/native-business-invocation.js is not specified and it doesn't parse as CommonJS.
 Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
 To eliminate this warning, add "type": "module" to /workspace/scratch/adf2de40aed5/backend/package.json.
 (Use `node --trace-warnings ...` to show where the warning was created)
-✔ signed native proof requires independent local and REST witnesses and anchors (11.611418ms)
-✔ wrong challenge or site-local witness prevents all subsequent storage reads (2.240435ms)
-✔ REST witness or either anchor mismatch fails closed (7.297443ms)
-(node:77) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/native-business-invocation.js is not specified and it doesn't parse as CommonJS.
+✔ signed invocation binds exact method, operation, payload, session and release (4.336533ms)
+✔ rejects unlisted routes, oversized content, malformed cookies and polluted query (1.719138ms)
+(node:77) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/account-service.js is not specified and it doesn't parse as CommonJS.
 Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
 To eliminate this warning, add "type": "module" to /workspace/scratch/adf2de40aed5/backend/package.json.
 (Use `node --trace-warnings ...` to show where the warning was created)
-✔ signed invocation binds exact method, operation, payload, session and release (3.430944ms)
-✔ rejects unlisted routes, oversized content, malformed cookies and polluted query (1.571545ms)
-(node:78) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/account-service.js is not specified and it doesn't parse as CommonJS.
+✔ exact signed-journal receipt plus authenticated checkout and charge yield isolated observation without writes (12.364913ms)
+✔ old reference, unknown merchant, refunded payment, ambiguous time or stale shared state deny settlement (15.825541ms)
+✔ membership transaction imports candidate evidence only together with verified credit, and denial leaves no inbox or membership (7.994828ms)
+✔ native claim factory rejects a fabricated reader (1.001929ms)
+(node:88) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/wix-qa-runtime.js is not specified and it doesn't parse as CommonJS.
 Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
 To eliminate this warning, add "type": "module" to /workspace/scratch/adf2de40aed5/backend/package.json.
 (Use `node --trace-warnings ...` to show where the warning was created)
-✔ exact signed-journal receipt plus authenticated checkout and charge yield isolated observation without writes (10.354146ms)
-✔ old reference, unknown merchant, refunded payment, ambiguous time or stale shared state deny settlement (9.575416ms)
-✔ membership transaction imports candidate evidence only together with verified credit, and denial leaves no inbox or membership (6.196542ms)
-✔ native claim factory rejects a fabricated reader (0.868579ms)
-(node:89) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/wix-qa-runtime.js is not specified and it doesn't parse as CommonJS.
+✔ native composition binds account, parent, centre and learning to same request store, no provider call on construction (12.400182ms)
+✔ missing policy or fabricated authority fails before construction (0.880015ms)
+✔ default native mode refuses to silently use the old aggregate (3.337069ms)
+(node:89) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/native-otp-delivery.js is not specified and it doesn't parse as CommonJS.
 Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
 To eliminate this warning, add "type": "module" to /workspace/scratch/adf2de40aed5/backend/package.json.
 (Use `node --trace-warnings ...` to show where the warning was created)
-✔ native composition binds account, parent, centre and learning to same request store, no provider call on construction (13.844727ms)
-✔ missing policy or fabricated authority fails before construction (2.928281ms)
-✔ default native mode refuses to silently use the old aggregate (2.678903ms)
-(node:90) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/native-otp-delivery.js is not specified and it doesn't parse as CommonJS.
+✔ concurrent native requests persist digest, reserve once and establish single-use session (9.865722ms)
+✔ hold, invalid admission, quota denial and uncertain storage never deliver (1.331621ms)
+✔ expired challenges and provider uncertainty cannot resend same challenge (1.350003ms)
+(node:90) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/wix-request-storage.js is not specified and it doesn't parse as CommonJS.
 Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
 To eliminate this warning, add "type": "module" to /workspace/scratch/adf2de40aed5/backend/package.json.
 (Use `node --trace-warnings ...` to show where the warning was created)
-✔ concurrent native requests persist digest, reserve once and establish single-use session (8.269776ms)
-✔ hold, invalid admission, quota denial and uncertain storage never deliver (1.680204ms)
-✔ expired challenges and provider uncertainty cannot resend same challenge (2.040112ms)
-(node:91) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/wix-request-storage.js is not specified and it doesn't parse as CommonJS.
-Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
-To eliminate this warning, add "type": "module" to /workspace/scratch/adf2de40aed5/backend/package.json.
-(Use `node --trace-warnings ...` to show where the warning was created)
-✔ request wrapper forwards exact admitted version after conflict (5.363656ms)
-✔ restart replay after lost response does not repeat mutation (2.728736ms)
-✔ concurrent duplicate requests commit once (1.328686ms)
-✔ same request with different payload is rejected (1.338666ms)
-✔ execute alias requires durable request metadata (0.379435ms)
-✔ execute and executeRequest share durable deduplication (1.118968ms)
+✔ request wrapper forwards exact admitted version after conflict (6.159655ms)
+✔ restart replay after lost response does not repeat mutation (3.24081ms)
+✔ concurrent duplicate requests commit once (1.846188ms)
+✔ same request with different payload is rejected (2.512864ms)
+✔ execute alias requires durable request metadata (0.585316ms)
+✔ execute and executeRequest share durable deduplication (2.612498ms)
 (node:102) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/adf2de40aed5/backend/src/backend/v2/wix-qa-runtime.js is not specified and it doesn't parse as CommonJS.
 Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
 To eliminate this warning, add "type": "module" to /workspace/scratch/adf2de40aed5/backend/package.json.
 (Use `node --trace-warnings ...` to show where the warning was created)
-✔ verified global settlement reference admits only one owner across independent runtime instances (9.258734ms)
-✔ missing, refunded, forged, mismatched and live payment evidence never reaches storage (0.845816ms)
-✔ transport uncertainty retains hold, never confirms payment (0.628784ms)
-✔ account credit requires verified inbox, checkout and shared claim before first membership write (4.886494ms)
+✔ verified global settlement reference admits only one owner across independent runtime instances (11.826382ms)
+✔ missing, refunded, forged, mismatched and live payment evidence never reaches storage (0.96963ms)
+✔ transport uncertainty retains hold, never confirms payment (1.043827ms)
+✔ account credit requires verified inbox, checkout and shared claim before first membership write (6.345106ms)
 ℹ tests 90
 ℹ suites 0
 ℹ pass 90
@@ -151,4 +151,4 @@ To eliminate this warning, add "type": "module" to /workspace/scratch/adf2de40ae
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 454.682796
+ℹ duration_ms 487.456017

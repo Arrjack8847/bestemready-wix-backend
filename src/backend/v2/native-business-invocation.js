@@ -13,9 +13,18 @@ const originValid=value=>{
  catch {return false;}
 };
 const cookieValid=value=>value===null||typeof value==='string'&&value.length<=512&&/^(?:__Host-bsr-v2-student|__Host-bsr-v2-parent-proof)=[A-Za-z0-9_-]{43}$/.test(value);
+function safeJson(value,depth=0){
+ if(depth>12)return false;
+ if(value===null||typeof value==='string'||typeof value==='boolean')return true;
+ if(typeof value==='number')return Number.isFinite(value);
+ if(Array.isArray(value))return value.length<=256&&value.every(item=>safeJson(item,depth+1));
+ if(value===null||typeof value!=='object'||Object.getPrototypeOf(value)!==Object.prototype||Object.keys(value).length>256)return false;
+ return Object.entries(value).every(([key,item])=>!['__proto__','constructor','prototype'].includes(key)&&safeJson(item,depth+1));
+}
 function payloadValid(value,method){
- if(!exact(value,method==='GET'?['query']:['body'])||!exact(value.query??value.body,Object.keys(value.query??value.body??{})))return false;
+ if(!exact(value,method==='GET'?['query']:['body']))return false;
  const data=value.query??value.body;
+ if(!safeJson(data)||Array.isArray(data)||data===null)return false;
  if(method==='GET'&&Object.values(data).some(item=>typeof item!=='string'||item.length>512))return false;
  try {return Buffer.byteLength(JSON.stringify(value),'utf8')<=16384;} catch {return false;}
 }
