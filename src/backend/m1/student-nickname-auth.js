@@ -1,3 +1,4 @@
+import {studentLearning} from "./learning-session.js";
 import {checkinContext} from "./admin-checkins.js";
 import {readBookingHistory} from "./booking/booking-notices.js";
 import {readUpcomingBookings} from "./booking/upcoming-bookings.js";
@@ -54,6 +55,13 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
  async function dispatch(input,token=""){
   try{
    const resolveStudent=async()=>{const found=await readSession(token);return found?{role:"student",environment:"private-preview",studentId:found.account.studentId}:null;};
+   const learning=async start=>studentLearning({db,clock,crypto:await membershipCryptoFor(),start,resolveStudent:async()=>{const s=await readSession(token);return s?{childId:s.account.studentId,sessionToken:token}:null;}});
+   if(["nickname-learning-status","nickname-learning-start"].includes(input?.action)){
+    if(!exact(input,["action"]))return reply(400,"INVALID_INPUT");
+    if(!await readSession(token))return reply(401,"STUDENT_AUTH_REQUIRED");
+    const result=await learning(input.action==="nickname-learning-start");
+    return {http:result.ok?200:409,body:result};
+   }
    // M5: admit only an authenticated active membership. Repeat the check at each
    // existing service authorization checkpoint (including immediately before writes).
    let refusal=null;
@@ -65,6 +73,7 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
      const fresh=await readSession(token);
      if(!fresh||fresh.row.accountId!==found.row.accountId||fresh.account.studentId!==found.account.studentId){refusal=reply(401,"STUDENT_AUTH_REQUIRED");return null;}
      if(m.status!=="active"||clock.now()>=m.expiresAt){refusal=reply(403,m.status==="not_enrolled"?"MEMBERSHIP_REQUIRED":"MEMBERSHIP_EXPIRED");return null;}
+     const l=await learning(false);if(!l.ok||l.status!=="LEARNING_RUNNING"){refusal=reply(403,"LEARNING_SESSION_REQUIRED");return null;}
      return {role:"student",environment:"private-preview",studentId:found.account.studentId};
     }catch{refusal=reply(503,"MEMBERSHIP_UNAVAILABLE");return null;}
    };

@@ -1,0 +1,79 @@
+import {createSchedulingRepository} from "./booking/repository.js";
+import {learningRows} from "./booking/learning-state.js";
+import {codes} from "./booking/checkin-state.js";
+import {dayStart} from "./booking/policy.js";
+import {checkinContext} from "./admin-checkins.js";
+const id=x=>typeof x==="string"&&/^[a-zA-Z0-9_-]{16,128}$/.test(x);
+const exact=(x,ks)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===ks.length&&ks.every(k=>Object.hasOwn(x,k));
+const fail=status=>({ok:false,status});
+const same=(a,b)=>a&&b&&a.staffId===b.staffId&&a.version===b.version;
+const activeCode=(s,b,now)=>codes(s).find(c=>c.bookingId===b.bookingId&&c.status==="redeemed"&&c.grantRevision===b.revision&&c.validUntil>now);
+function projection(r,b,c,now){
+ const valid=b?.bookingStatus==="attended"&&c&&r?.passRevision===b.revision&&now<c.validUntil;
+ const end=r?.endsAt===null||r?.endsAt===undefined?null:Math.min(r.endsAt,c?.validUntil??r.endsAt);
+ const status=!r?"not-authorized":r.endedAt!==null?"ended":!valid||end!==null&&now>=end?"expired":r.startedAt===null?"authorized":"running";
+ return {status,startedAt:r?.startedAt??null,endsAt:end};
+}
+export async function dispatchAdminLearning({input,db,clock,resolveStaff}){
+ const actor=await resolveStaff();if(!actor)return fail("ADMIN_ACCESS_REQUIRED");
+ const list=input?.action==="learning-sessions",write=["authorize-learning","end-learning"].includes(input?.action);
+ if(list?(!exact(input,["action","day","page"])||!Number.isInteger(input.page)||input.page<1||input.page>100):write?(!exact(input,["action","bookingId","revision"])||!id(input.bookingId)||!id(input.revision)):true)return fail("INVALID_INPUT");
+ if(write&&!actor.permissions?.includes("schedule:attendance"))return fail("ADMIN_ACCESS_REQUIRED");
+ try{
+ const repo=createSchedulingRepository({db,clock:clock.now});
+ if(list){
+  try{dayStart(input.day);}catch{return fail("INVALID_INPUT");}
+  const snap=await repo.read(),fresh=await repo.read(),a=await resolveStaff(),now=clock.now();
+  if(!same(actor,a))return fail("ADMIN_ACCESS_REQUIRED");
+  if(snap.version!==fresh.version||JSON.stringify(snap.state)!==JSON.stringify(fresh.state))return fail("LEARNING_CHANGED");
+  const rows=snap.state.bookings.filter(b=>b.activity==="robotics"&&b.day===input.day&&["attended","checked-out"].includes(b.bookingStatus)).sort((a,b)=>a.startAt-b.startAt||a.bookingId.localeCompare(b.bookingId));
+  return {ok:true,status:"ADMIN_LEARNING",day:input.day,page:input.page,total:rows.length,observedAt:now,canManage:actor.permissions?.includes("schedule:attendance")===true,items:rows.slice((input.page-1)*10,input.page*10).map(b=>{const c=activeCode(snap.state,b,now),r=learningRows(snap.state).find(r=>r.bookingId===b.bookingId);return {bookingId:b.bookingId,revision:b.revision,studentId:b.childId,bookingEnd:b.endAt,canAuthorize:!r&&!!c&&b.bookingStatus==="attended",...projection(r,b,c,now)};})};
+ }
+ for(let i=0;i<8;i++){
+  const snap=await repo.read(),s=snap.state,b=s.bookings.find(b=>b.bookingId===input.bookingId&&b.activity==="robotics"&&b.revision===input.revision),a=await resolveStaff(),now=clock.now();
+  if(!same(actor,a)||!a.permissions?.includes("schedule:attendance"))return fail("ADMIN_ACCESS_REQUIRED");
+  if(!b)return fail("LEARNING_CHANGED");
+  const rows=learningRows(s),r=rows.find(r=>r.bookingId===b.bookingId);
+  let next;
+  if(input.action==="authorize-learning"){
+   if(r)return fail("LEARNING_ALREADY_AUTHORIZED");
+   if(b.bookingStatus!=="attended"||!activeCode(s,b,now)||now<b.startAt||now>=b.endAt)return fail("CHECKIN_REQUIRED");
+   next={bookingId:b.bookingId,passRevision:b.revision,staffId:actor.staffId,authorizedAt:now,startedAt:null,endsAt:null,endedAt:null};
+  }else{
+   if(!r)return fail("LEARNING_NOT_AUTHORIZED");
+   if(r.endedAt!==null)return {ok:true,status:"LEARNING_ENDED",bookingId:b.bookingId};
+   next={...r,endedAt:now};
+  }
+  const saved=await repo.compareAndSet(snap.version,{...s,learning:[...rows.filter(x=>x.bookingId!==b.bookingId),next]});
+  if(saved.status==="conflict")continue;if(saved.status!=="committed")return fail("COMMIT_UNCONFIRMED");
+  return {ok:true,status:input.action==="authorize-learning"?"LEARNING_AUTHORIZED":"LEARNING_ENDED",bookingId:b.bookingId};
+ }
+ return fail("LEARNING_CHANGED");
+ }catch{return fail("LEARNING_UNAVAILABLE");}
+}
+export async function studentLearning({db,clock,crypto,resolveStudent,start=false}){
+ const {repository,service}=checkinContext({db,clock,crypto,resolveStudent});
+ try{
+ for(let i=0;i<8;i++){
+  const pass=await service.verifyPass(null),now=clock.now();
+  if(!pass)return fail("CHECKIN_REQUIRED");
+  const snap=await repository.read(),s=snap.state,b=s.bookings.find(b=>b.bookingId===pass.bookingId&&b.revision===pass.revision),r=learningRows(s).find(r=>r.bookingId===pass.bookingId);
+  if(!b||!r||r.passRevision!==pass.revision||r.endedAt!==null)return fail("LEARNING_NOT_AUTHORIZED");
+  const c=activeCode(s,b,now);
+  if(!c||now>=pass.validUntil||b.bookingStatus!=="attended")return fail("CHECKIN_REQUIRED");
+  const again=await service.verifyPass(null),at=clock.now();
+  if(!again||again.bookingId!==pass.bookingId||again.revision!==pass.revision||again.validUntil!==pass.validUntil||at>=pass.validUntil)return fail("CHECKIN_REQUIRED");
+  if(!start||r.startedAt!==null){
+   if((await repository.read()).version!==snap.version)continue;
+   const v=projection(r,b,c,at);if(v.status==="expired")return fail("LEARNING_EXPIRED");
+   return {ok:true,status:v.status==="running"?"LEARNING_RUNNING":"LEARNING_READY",observedAt:at,endsAt:v.endsAt};
+  }
+  const endsAt=Math.min(at+3600000,pass.validUntil,b.endAt);
+  if(endsAt<=at)return fail("LEARNING_EXPIRED");
+  const saved=await repository.compareAndSet(snap.version,{...s,learning:learningRows(s).map(x=>x.bookingId===b.bookingId?{...x,startedAt:at,endsAt}:x)});
+  if(saved.status==="conflict")continue;if(saved.status!=="committed")return fail("COMMIT_UNCONFIRMED");
+  return {ok:true,status:"LEARNING_RUNNING",observedAt:at,endsAt};
+ }
+ return fail("LEARNING_CHANGED");
+ }catch{return fail("LEARNING_UNAVAILABLE");}
+}
