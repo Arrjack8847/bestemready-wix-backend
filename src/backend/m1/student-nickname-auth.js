@@ -1,3 +1,4 @@
+import {studentNotificationCentre} from "./notification-centre.js";
 import {studentAcademicNotices} from "./academic-notices.js";
 import {studentCertificates} from "./digital-certificates.js";
 import {studentLevelRewards} from "./level-rewards.js";
@@ -97,6 +98,10 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
     if(!decision.ok){refusal=reply(decision.status==="INVALID_INPUT"?400:decision.status==="PROGRESSION_UNAVAILABLE"||decision.status==="PROGRESSION_CHANGED"?503:403,decision.status);return null;}
     const fresh=await resolveActive();return fresh?.studentId===actor.studentId?fresh:null;
    };
+   if(["nickname-notification-centre","nickname-notification-read","nickname-notification-read-all","nickname-notification-preference"].includes(input?.action)){
+    const resolveAccount=async()=>{const s=await readSession(token);return s?{environment:"private-preview",studentId:s.account.studentId,accountId:s.row.accountId,accountVersion:s.account.stateVersion}:null;};
+    const result=await studentNotificationCentre({input,db,clock,resolveAccount,membershipCryptoFor});return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="INVALID_INPUT"?400:result.status==="NOTICE_NOT_AVAILABLE"?409:503,body:result};
+   }
    if(input?.action==="nickname-academic-notices"){
     const result=await studentAcademicNotices({input,db,clock,resolveStudent});return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="INVALID_INPUT"?400:503,body:result};
    }
