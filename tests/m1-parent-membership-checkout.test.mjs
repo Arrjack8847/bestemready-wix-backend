@@ -4,7 +4,7 @@ import {createStudentAuthCrypto} from "../src/backend/m1/student-auth/crypto.js"
 import {createNicknameIdentity} from "../src/backend/m1/student-nickname-auth.js";
 import {createStudentRateLimit} from "../src/backend/m1/student-auth/rate-limit.js";
 import {createSandboxPaymentLookup,validateEnrollmentPayment} from "../src/backend/m1/parent-payment-verification.js";
-import {test} from "node:test";import assert from "node:assert/strict";import {createSandboxMembershipRequest,dispatchParentCheckout,CHECKOUT_TERMS} from "../src/backend/m1/parent-membership-checkout.js";import {createAuthCrypto} from "../src/backend/m1/parent-auth/secure-auth-transport.js";
+import {test} from "node:test";import assert from "node:assert/strict";import {createSandboxMembershipRequest,createSandboxCheckoutSearch,dispatchParentCheckout,CHECKOUT_TERMS} from "../src/backend/m1/parent-membership-checkout.js";import {createAuthCrypto} from "../src/backend/m1/parent-auth/secure-auth-transport.js";
 const setup=()=>{const rows=new Map(),clock={now:()=>1700000000000},crypto=createAuthCrypto({VERCEL_ENV:"preview",PARENT_AUTH_SECRET:"0123456789abcdef".repeat(4)}),token=crypto.sessionToken(),accountId=crypto.identityDigest("parent-preview-session","parent@example.com"),parentId="qa-j2-"+accountId,date=x=>({$date:new Date(x).toISOString()});const db={get:async(c,id)=>structuredClone(rows.get(c+"/"+id)??null),insert:async(c,id,row)=>{const k=c+"/"+id;if(rows.has(k))return false;rows.set(k,structuredClone(row));return true;},replaceIfVersion:async(c,id,v,row)=>{const k=c+"/"+id;if(rows.get(k)?.stateVersion!==v)return false;rows.set(k,structuredClone(row));return true;}};rows.set("AuthSessions/"+crypto.sessionDigest(token),{sessionDigest:crypto.sessionDigest(token),accountId,accountType:"parent-test",createdAt:date(clock.now()),expiresAt:date(clock.now()+43200000),revokedAt:null,stateVersion:crypto.newVersion()});rows.set("Parents/"+parentId,{parentId,email:parentId+"@example.invalid",emailVerified:true,accountStatus:"preview-test"});rows.set("PrivacyConsents/"+parentId+"-consent",{parentId,noticeVersion:"preview-fictional-v1",acceptedAt:date(clock.now())});return {db,rows,clock,crypto,token,parentId};};
 const input={action:"parent-checkout-create",accepted:true,termsVersion:CHECKOUT_TERMS},url="https://securecheckout.sandbox.hit-pay.com/payment-request/test/checkout";
 test("P5 fixed RM360 provider request only to sandbox, no automatic activation",async()=>{let calls=0;const ref="p5-"+"a".repeat(32);const p=createSandboxMembershipRequest({apiKey:"test",request:async(u,o)=>{calls++;assert.equal(u,"https://api.sandbox.hit-pay.com/v1/payment-requests");assert.equal(o.method,"POST");assert.equal(o.redirect,"error");assert.equal(o.headers["Content-Type"],"application/x-www-form-urlencoded");assert.equal(o.headers["X-BUSINESS-API-KEY"],"test");assert.equal(o.headers["X-Requested-With"],"XMLHttpRequest");const b=Object.fromEntries(new URLSearchParams(o.body));assert.equal(b.amount,"360.00");assert.equal(b.send_email,"false");assert.equal(b.send_sms,"false");assert.equal(b.expires_after,"30 mins");assert.equal(b.webhook,undefined);assert.equal(b.currency,"MYR");assert.equal(b.reference_number,ref);assert.equal(b.allow_repeated_payments,"false");assert.equal(b.email,undefined);return new Response(JSON.stringify({id:"test-1",url,reference_number:ref,amount:"360.00",currency:"myr",status:"pending"}));}});assert.deepEqual(await p(ref),{providerId:"test-1",checkoutUrl:url});assert.equal(calls,1);});
@@ -54,4 +54,54 @@ test("B3 ambiguous, malformed or unsafe provider responses never become bound ch
   let calls=0;const create=createSandboxMembershipRequest({apiKey:"test",request:async()=>{calls++;return response();}});
   await assert.rejects(create(ref));assert.equal(calls,1);
  }
+});
+
+test("B4 search is sandbox GET only, exact reference, single unambiguous match",async()=>{
+ const ref="p5-"+"d".repeat(32);
+ for(const [payload,expected] of [[{data:[{id:"existing",reference_number:ref},{id:"partial",reference_number:ref+"x"}],last_page:1,total:2},"existing"],[{data:[]} ,null],[{data:[{id:"one",reference_number:ref},{id:"two",reference_number:ref}]},null]]){
+  const search=createSandboxCheckoutSearch({apiKey:"test",request:async(u,o)=>{
+   const endpoint=new URL(u);assert.equal(endpoint.origin,"https://api.sandbox.hit-pay.com");assert.equal(endpoint.pathname,"/v1/payment-requests");assert.equal(endpoint.searchParams.get("search"),ref);assert.equal(endpoint.searchParams.get("per_page"),"100");assert.equal(endpoint.searchParams.get("current_page"),"1");assert.equal(o.method,"GET");assert.equal(o.body,undefined);assert.equal(o.headers["X-BUSINESS-API-KEY"],"test");return new Response(JSON.stringify(payload));
+  }});
+  assert.equal(await search(ref),expected);
+ }
+ for(const payload of [{data:[{id:"existing",reference_number:ref}],last_page:2},{data:[{id:"existing",reference_number:ref}],total:2},{unexpected:[]}]){
+  const search=createSandboxCheckoutSearch({apiKey:"test",request:async()=>new Response(JSON.stringify(payload))});
+  await assert.rejects(search(ref));
+ }
+});
+test("B4 reserved checkout can be recovered without another provider POST or premature membership grant",async()=>{
+ const f=setup();let reference,creates=0,searches=0;
+ const providerFor=async()=>async ref=>{reference=ref;creates++;throw Error("uncertain");};
+ assert.equal((await dispatchParentCheckout({...f,input,providerFor})).body.status,"RECONCILIATION_REQUIRED");
+ const recoverySearchFor=async()=>async ref=>{searches++;assert.equal(ref,reference);return "test-1";};
+ const lookupFor=async()=>async id=>{assert.equal(id,"test-1");return evidence(reference,{url,allow_repeated_payments:false,status:"pending",payments:[]});};
+ assert.equal((await dispatchParentCheckout({...f,input:{action:"parent-checkout-status"},providerFor,recoverySearchFor,lookupFor})).body.status,"RECONCILIATION_REQUIRED");assert.equal(searches,0);
+ assert.equal((await dispatchParentCheckout({...f,input:verification,providerFor,recoverySearchFor,lookupFor})).body.status,"PAYMENT_PENDING");
+ assert.equal(creates,1);assert.equal(searches,1);
+ assert.equal([...f.rows.values()].filter(x=>x.stateJson&&JSON.parse(x.stateJson).status==="bound").length,1);
+ assert.equal([...f.rows.keys()].some(k=>k.startsWith("Membership")||k.startsWith("Children/")),false);
+});
+test("B4 absent or inconsistent evidence stays reserved without automatic creation",async()=>{
+ for(const mode of ["absent","wrong-merchant","wrong-reference","repeat","expired","unsafe-url"]){
+  const f=setup();let reference,creates=0;
+  const providerFor=async()=>async ref=>{reference=ref;creates++;throw Error("uncertain");};
+  await dispatchParentCheckout({...f,input,providerFor});
+  const recoverySearchFor=async()=>async()=>mode==="absent"?null:"test-1";
+  const lookupFor=async()=>async()=>evidence(reference,{url,allow_repeated_payments:false,status:"pending",payments:[],...(mode==="wrong-merchant"?{business_id:"other"}:mode==="wrong-reference"?{reference_number:"wrong"}:mode==="repeat"?{allow_repeated_payments:true}:mode==="expired"?{status:"expired"}:mode==="unsafe-url"?{url:"https://example.com/payment-request/test"}:{})});
+  assert.equal((await dispatchParentCheckout({...f,input:verification,providerFor,recoverySearchFor,lookupFor})).body.status,"RECONCILIATION_REQUIRED");
+  assert.equal(creates,1);assert.equal([...f.rows.values()].filter(x=>x.stateJson&&JSON.parse(x.stateJson).status==="reserved").length,1);
+ }
+});
+test("B4 completed recovery still requires verified payment evidence and durable claim",async()=>{
+ const f=setup();let reference,creates=0;
+ const providerFor=async()=>async ref=>{reference=ref;creates++;throw Error("uncertain");};
+ await dispatchParentCheckout({...f,input,providerFor});
+ const recoverySearchFor=async()=>async()=>"test-1";
+ const lookupFor=async()=>async()=>evidence(reference,{url,allow_repeated_payments:false});
+ assert.equal((await dispatchParentCheckout({...f,input:verification,providerFor,recoverySearchFor,lookupFor})).body.status,"PAYMENT_VERIFIED");
+ assert.equal(creates,1);
+ const records=[...f.rows.values()].filter(x=>x.stateJson).map(x=>JSON.parse(x.stateJson));
+ assert.equal(records.filter(x=>x.scope==="m1-p6-payment-binding").length,1);
+ assert.equal(records.filter(x=>x.status==="verified").length,1);
+ assert.equal([...f.rows.keys()].some(k=>k.startsWith("Membership")||k.startsWith("Children/")),false);
 });
