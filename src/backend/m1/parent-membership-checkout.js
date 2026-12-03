@@ -22,7 +22,23 @@ const id=x=>typeof x==="string"&&/^[a-zA-Z0-9_-]{1,128}$/.test(x);
 const ref=x=>typeof x==="string"?x:x?._id??x?.id;
 const epoch=x=>Date.parse(typeof x==="string"?x:x?.$date);
 const reply=(http,status,extra={})=>({http,body:{ok:http===200,status,...extra}});
-export function sandboxCheckoutUrl(value){try{const u=new URL(value);return typeof value==="string"&&u.protocol==="https:"&&u.hostname==="securecheckout.sandbox.hit-pay.com"&&!u.username&&!u.password&&!u.port&&u.pathname.startsWith("/payment-request/");}catch{return false;}}
+// Validate the documented sandbox checkout origin and path without relying
+// on the browser URL constructor in the Wix backend runtime.
+export function sandboxCheckoutUrl(value){
+ if(typeof value!=="string"||value.length>2048)return false;
+ return /^https:\/\/securecheckout\.sandbox\.hit-pay\.com\/payment-request\/(?:@?[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\/?(?:\?[A-Za-z0-9_~.%=&+-]+)?$/.test(value);
+}
+export function sandboxCheckoutUrlFinding(value){
+ if(value==null)return "URL_MISSING";
+ if(typeof value!=="string")return "URL_NOT_STRING";
+ if(!value.length)return "URL_EMPTY";
+ if(value.length>2048)return "URL_TOO_LONG";
+ if(!value.startsWith("https://"))return "URL_SCHEME_UNEXPECTED";
+ if(value.startsWith("https://securecheckout.hit-pay.com/"))return "URL_LIVE_ORIGIN_REFUSED";
+ if(!value.startsWith("https://securecheckout.sandbox.hit-pay.com/"))return "URL_SANDBOX_ORIGIN_UNCONFIRMED";
+ if(!value.startsWith("https://securecheckout.sandbox.hit-pay.com/payment-request/"))return "URL_PATH_UNEXPECTED";
+ return sandboxCheckoutUrl(value)?"URL_ACCEPTED":"URL_PATH_FORMAT_UNCONFIRMED";
+}
 export function createSandboxMembershipRequest({apiKey,request}){
  if(typeof apiKey!=="string"||!apiKey.trim())throw Error("SANDBOX_CONFIG_REQUIRED");
  return async reference=>{
