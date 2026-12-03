@@ -1,0 +1,36 @@
+Sanitized actual GitHub Actions log excerpt; not a generated test result.
+Source: 0124dcde737bcca2ad14226a802422d1e94dc307
+Run: 47075809905; job: 144146626880 (conclusion: success, independently retrieved).
+Full logs: https://github.com/Arrjack8847/bestemready-wix-backend/actions/runs/47075809905/job/144146626880
+Only selected test and compilation lines retained; provider URLs and credential-related lines excluded.
+
+2026-12-03T09:25:14.2978028Z ✔ native route request is bound to exact method, operation, revision, origin and freshness (1.512611ms)
+2026-12-03T09:25:14.2980767Z ✔ authentic business routes receive signed hold, never a business success or provider action (0.914478ms)
+2026-12-03T09:25:14.4019281Z ✔ signed native proof requires independent local and REST witnesses and anchors (29.791841ms)
+2026-12-03T09:25:14.4022010Z ✔ wrong challenge or site-local witness prevents all subsequent storage reads (0.626099ms)
+2026-12-03T09:25:14.4023763Z ✔ REST witness or either anchor mismatch fails closed (7.041093ms)
+2026-12-03T09:25:14.4025618Z ✔ business invocation attests same site and anchor without granting live authority (2.375589ms)
+2026-12-03T09:25:14.4645508Z ✔ signed invocation binds exact method, operation, payload, session and release (3.267815ms)
+2026-12-03T09:25:14.4656493Z ✔ rejects unlisted routes, oversized content, malformed cookies and polluted query (0.931168ms)
+2026-12-03T09:25:14.5314996Z ✔ full invocation receives authenticated correlated hold (1.78855ms)
+2026-12-03T09:25:14.5325996Z ✔ signed response rejects changed request, status, cookie or result (1.028093ms)
+2026-12-03T09:25:14.6068313Z ✔ recipient is normalized and action and origin are bound (3.90348ms)
+2026-12-03T09:25:14.6082799Z ✔ wrong role and extra fields fail before calling provider (0.375652ms)
+2026-12-03T09:25:14.6112117Z ✔ hold state is mapped without success or cookie (0.574897ms)
+2026-12-03T09:25:14.6113870Z ✔ logout revokes session before clearing it (0.681602ms)
+2026-12-03T09:25:14.6130332Z ✔ controlled verification returns parent session in cookie only (0.554954ms)
+2026-12-03T09:25:14.6142879Z ✔ unconfirmed session write fails closed (0.424147ms)
+2026-12-03T09:25:14.7352152Z ✔ native composition binds account, parent, centre and learning to same request store, no provider call on construction (27.882308ms)
+2026-12-03T09:25:14.7371039Z ✔ missing policy or fabricated authority fails before construction (0.743146ms)
+2026-12-03T09:25:14.7376511Z ✔ default native mode refuses to silently use the old aggregate (2.973593ms)
+2026-12-03T09:25:14.8843152Z ✔ concurrent recipient requests from separate runtimes share cooldown and durable quota (34.119553ms)
+2026-12-03T09:25:14.8857212Z ✔ recipient rotation cannot bypass canonical 25-per-hour global quota (15.372071ms)
+2026-12-03T09:25:14.8880837Z ✔ uncertain write, invalid email and fabricated runtime never authorize delivery (2.032915ms)
+2026-12-03T09:25:14.8889830Z ✔ recipient hourly exhaustion and recovered counters survive new runtime (4.965704ms)
+2026-12-03T09:25:14.8910177Z ✔ daily quota persists across hourly windows and runtime recreation (32.448018ms)
+2026-12-03T09:25:15.0040522Z ✔ global nonce replay and same principal command survive runtime recreation (9.487148ms)
+2026-12-03T09:25:15.0060397Z ✔ uncertain create denies, tampering never reaches storage (1.877376ms)
+2026-12-03T09:25:15.0164373Z ℹ tests 26
+2026-12-03T09:25:15.0187706Z ℹ pass 26
+2026-12-03T09:25:15.0188262Z ℹ fail 0
+2026-12-03T09:25:24.9290146Z > wix preview --source local
