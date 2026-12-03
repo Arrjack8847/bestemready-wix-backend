@@ -1,0 +1,7 @@
+# M1.2 — Private student progress storage
+
+Wix site 09d613aa-3a95-42ff-9ee3-2aa0c706c447: M1StudentProgress was created and read back with ten custom fields; all collection read/insert/update/remove permissions ADMIN. Existing Children and StudentAuthSessions schemas were verified private. No existing progress collection was overwritten, no real or synthetic learning records inserted in CMS by setup.
+
+One record per verified existing student ID and course, with deterministic item ID m1-<studentId>-<robot|drone>. The authenticated bsrStudentAuth operation progress-initialize takes only action and course; student ID is obtained from existing Wix session authority. Create-only insert and strong read-back preserve previous work and handle concurrent initializers. No percentage is invented before a curriculum denominator is available. No last activity until actual learning activity. No new student identity, no automatic migration from local browser history.
+
+M1.1 enablement and deployed revision compatibility remain prerequisites for genuine runtime acceptance. M1.3 will connect learning mutations, validate curriculum IDs and results, and compute percentages; M1.4 will connect React restore. No payments, bookings or membership changes. No frontend connection modified in this milestone. A session may be revoked between the final authorization read and insert; the only effect is empty create-only initialization, and the response is denied if revocation is detected.
