@@ -1,3 +1,4 @@
+import {checkinContext} from "./admin-checkins.js";
 import {readBookingHistory} from "./booking/booking-notices.js";
 import {readUpcomingBookings} from "./booking/upcoming-bookings.js";
 // S2 independent QA sessions. Reuses S1 account authority and existing student crypto.
@@ -87,6 +88,14 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
     const resolveProfile=async id=>{const found=await readSession(token);return found?.account.studentId===id?{id,name:found.account.nickname}:null;};
     const result=await readStudentProgress({db,resolveStudent,resolveProfile});
     return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:503,body:result};
+   }
+   if(input?.action==="nickname-checkin-redeem"||input?.action==="nickname-checkin-status"){
+    const redeem=input.action==="nickname-checkin-redeem";
+    if(redeem?(!exact(input,["action","bookingId","code"])||typeof input.bookingId!=="string"||typeof input.code!=="string"||!/^\d{8}$/.test(input.code)):!exact(input,["action"]))return reply(400,"INVALID_INPUT");
+    const found=await readSession(token);if(!found)return reply(401,"STUDENT_AUTH_REQUIRED");
+    const {service}=checkinContext({db,clock,crypto:await membershipCryptoFor(),resolveStudent:async()=>{const s=await readSession(token);return s&&s.row.accountId===found.row.accountId?{childId:s.account.studentId,sessionToken:token}:null;}});
+    if(redeem){const result=await service.redeem(null,{bookingId:input.bookingId,code:input.code});return result.ok?reply(200,"CHECKED_IN",{bookingId:result.bookingId,validUntil:result.validUntil}):reply(409,"CHECKIN_REFUSED");}
+    const pass=await service.verifyPass(null);return reply(200,"CHECKIN_STATUS",{pass});
    }
    if(input?.action==="nickname-booking-history"){
     if(!exact(input,["action"]))return reply(400,"INVALID_INPUT");
