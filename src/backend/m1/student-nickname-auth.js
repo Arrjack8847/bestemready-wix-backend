@@ -1,3 +1,4 @@
+import {studentRecommendations} from "./learning-recommendations.js";
 import {studentAnalytics} from "./performance-analytics.js";
 import {studentPractical} from "./practical-assessment.js";
 import {studentFinalAssessment} from "./final-assessment.js";
@@ -88,6 +89,9 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
     if(!decision.ok){refusal=reply(decision.status==="INVALID_INPUT"?400:decision.status==="PROGRESSION_UNAVAILABLE"||decision.status==="PROGRESSION_CHANGED"?503:403,decision.status);return null;}
     const fresh=await resolveActive();return fresh?.studentId===actor.studentId?fresh:null;
    };
+   if(input?.action==="nickname-recommendations"){
+    const result=await studentRecommendations({input,db,clock,resolveStudent});return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="INVALID_INPUT"?400:503,body:result};
+   }
    if(input?.action==="nickname-performance"){
     const result=await studentAnalytics({input,db,clock,resolveStudent});return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="INVALID_INPUT"?400:503,body:result};
    }

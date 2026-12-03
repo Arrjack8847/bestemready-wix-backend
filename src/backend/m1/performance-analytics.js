@@ -32,11 +32,11 @@ export function projectAnalytics(p,finals,practical,now){
  const recentResults=[...q.map(x=>({key:x.attemptId,kind:"quiz",projectId:x.projectId,at:x.submittedAt,percent:x.scorePercent,status:x.status})),...g.map(x=>({key:x.attemptId,kind:"practical",projectId:x.projectId,at:x.gradedAt,percent:criteria.reduce((n,k)=>n+x.scores[k],0)*5,status:x.status})),...f.map(x=>({key:x.attemptId,kind:"final",projectId:x.projectId,at:x.gradedAt,percent:Math.round(100*x.checks.filter(Boolean).length/x.checks.length),status:x.status}))].sort(recent).slice(0,10).map(({key,...x})=>x);
  return {observedAt:now,currentLevel:levelProgress.currentLevel,completedLevels:levelProgress.levels.filter(x=>x.status==="completed").length,learning:{completed:p.completedLessonIds.length,total:p.totalLessons},building:{completed:p.completedProjectIds.length,total:p.totalProjects},undatedCompletions:p.completedLessonIds.length+p.completedProjectIds.length-Object.keys(p.completionTimes).length,quiz:quizSummary,practical:practicalSummary,final:{gradedAttempts:f.length,passedLevels:finalPasses(finals).length,pending:finals.attempts.filter(x=>x.status==="submitted").length},levels,trend,quizReview,recentResults};
 }
-async function snapshot(db,id,clock){
+export async function snapshot(db,id,clock,project=projectAnalytics){
  const k="m1-"+id+"-robot",row=await db.get(PROGRESS_COLLECTION,k),p=view(row,id,"robot"),f=await readFinalLedger(db,id),g=await readPractical(db,id),now=clock.now();
  const [fresh,ff,gg]=await Promise.all([db.get(PROGRESS_COLLECTION,k),readFinalLedger(db,id),readPractical(db,id)]);
  if(JSON.stringify(row)!==JSON.stringify(fresh)||JSON.stringify(f)!==JSON.stringify(ff)||JSON.stringify(g)!==JSON.stringify(gg))return null;
- return projectAnalytics(p,f,g,now);
+ return project(p,f,g,now);
 }
 export async function studentAnalytics({input,db,clock,resolveStudent}){
  if(!exact(input,["action"])||input.action!=="nickname-performance")return fail("INVALID_INPUT");
