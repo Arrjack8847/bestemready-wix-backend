@@ -6,7 +6,8 @@ import {createWixRestTransport} from './wix-rest-transport.js';
 import {nativeQaProfile} from './wix-qa-namespace.js';
 import {reserveIntegratedEmail} from './preview-email-budget.js';
 import {validPreviewEmail} from './secure-auth-transport.js';
-export function createWixEmailBudget({runtime}={}){
+// One shared hold; no caller flag or independent permit can open it.
+exportexport function createWixEmailBudget({runtime}={}){
  const {shardKey,clock,profile}=requireQaRuntime(runtime);
  const collection=profile.collection;
  const key=Buffer.from(shardKey,'hex');
