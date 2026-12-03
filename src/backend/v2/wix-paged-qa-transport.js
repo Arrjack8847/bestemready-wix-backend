@@ -59,13 +59,18 @@ export function createPagedQaTransport({runtime}={}){
   const raw=Buffer.concat(buffers);if(raw.length!==m.bytes||hash(raw)!==m.sha256)throw Error('CORRUPT_PAGED_SNAPSHOT');
   return {schemaVersion:1,stateVersion:saved.stateVersion,stateJson:raw.toString('utf8')};
  }
- async function conditionalReplace({collection:c,recordId:id,expected,next,deadline,signal}){
+ async function conditionalReplace({collection:c,recordId:id,expected,next,deadline,signal,beforePublish}){
   check(c,id);
   if(!token(expected)||next?.stateVersion===expected)return {status:'denied'};
   try{
    const current=await read(head,deadline,signal);manifest(current);
    if(current.stateVersion!==expected)return {status:'conflict'};
    const staged=await stage(next,deadline,signal);checkTime(deadline,signal);
+   // Staging may take time. Re-check the same head and fresh request admission before publishing.
+   const latest=await read(head,deadline,signal);manifest(latest);
+   if(latest.stateVersion!==expected)return {status:'conflict'};
+   if(typeof beforePublish==='function'&&await beforePublish()!==true)return {status:'denied'};
+   checkTime(deadline,signal);
    // Only this write publishes the complete new snapshot. Never retry an uncertain CAS.
    return await head.transport.conditionalReplace({collection,recordId:head.recordId,expected,next:staged,deadline,signal});
   }catch{return {status:'unconfirmed',version:next?.stateVersion}}

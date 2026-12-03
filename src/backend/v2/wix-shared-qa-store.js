@@ -23,7 +23,7 @@ export function createSharedQaRequestStore({runtime,context,resolveAdmission,sto
  if(!['bounded-fixture','paged-qa'].includes(storageMode))throw Error('QA_STORAGE_MODE_REQUIRED');
  const paged=storageMode==='paged-qa';
  const transport=paged?createPagedQaTransport({runtime}):createWixRestTransport({runtime,recordId,collectionName:collection});
- const storage=createWixAdmissionStorage({transport,collection,recordId,scope:'isolated-wix-preview',maxBytes:paged?pagedMaxBytes:100000,clock,authorize:async ({identity,operation,...rest})=>identity===bound.identity&&operation===bound.operation&&await auth(rest)});
+ const storage=createWixAdmissionStorage({transport,collection,recordId,scope:'isolated-wix-preview',maxBytes:paged?pagedMaxBytes:100000,clock,maxMs:Math.max(1,Math.min(5000,bound.expiresAt-clock())),authorize:async ({identity,operation,...rest})=>identity===bound.identity&&operation===bound.operation&&await auth(rest)});
  const secret=Buffer.from(shardKey,'hex');
  const opaque=(domain,...parts)=>createHmac('sha256',secret).update(JSON.stringify([domain,...parts])).digest('hex');
  async function read(){

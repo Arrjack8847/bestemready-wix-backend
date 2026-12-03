@@ -11,7 +11,7 @@ const fixture=async()=>{
  const runtime=await runtimeFor(request),context={identity:'reviewer',operation:'booking-read',requestId:'r1',expiresAt:Date.now()+30000};
  const policy=Object.fromEntries(['selectApprovedConsent','resolvePeriod','resolveAdmin','initializeAcademic','resolveRecoverySnapshot','resolveDeviceSnapshot','resolveAdminSnapshot','resolveCentreAdminSnapshot','projectGrant','resolveVerifiedActivityEvidence','selectWaiter','timerPolicy','observePayment'].map(k=>[k,()=>null]));policy.timerPolicy='student-start';policy.limits={global:20,nickname:3,windowMs:60000,sessionMs:3600000};
  const providers={parentCrypto:{sessionDigest:()=>''},studentCrypto:{hashPin:async()=> 'fixture-hash',verifyPin:async()=>false,sessionDigest:()=>'',sessionToken:()=>'',rateDigest:()=>''}};
- return {runtime,context,policy,providers,resolveAdmission:({context})=>({...context,allowed:true}),calls:()=>calls};
+ return {runtime,context,policy,providers,storageMode:'bounded-fixture',resolveAdmission:({context})=>({...context,allowed:true}),calls:()=>calls};
 };
 test('native composition binds account, parent, centre and learning to same request store, no provider call on construction',async()=>{
  const f=await fixture(),x=await prepareNativeSharedServices(f);
@@ -29,3 +29,5 @@ test('missing policy or fabricated authority fails before construction',async()=
  assert.throws(()=>createNativeParentConsentAuthority({runtime:f.runtime,store:{}}),/SHARED_QA_STORE_REQUIRED/);
  assert.equal(f.calls(),0);
 });
+
+test('default native mode refuses to silently use the old aggregate',async()=>{const f=await fixture();const service=await prepareNativeSharedServices({...f,storageMode:undefined});await assert.rejects(service.store.read(),/CORRUPT_PAGED_HEAD/);});

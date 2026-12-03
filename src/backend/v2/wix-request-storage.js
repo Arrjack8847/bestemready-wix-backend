@@ -36,7 +36,13 @@ export function createWixAdmissionStorage({transport,collection,recordId,scope,m
  const stateJson=validate(next);
  if(signal?.aborted||clock()>=deadline)return {status:'denied'};
  try{
- const result=await transport.conditionalReplace({collection,recordId,expected,next:{schemaVersion:1,stateVersion:version,stateJson},deadline,signal});
+ const beforePublish=async()=>{
+   if(signal?.aborted||clock()>=deadline)return false;
+   return await authorize({identity,operation,snapshot:current,now:clock(),signal})===true&&clock()<deadline&&!signal?.aborted;
+ };
+ if(!await beforePublish())return {status:'denied'};
+ const result=await transport.conditionalReplace({collection,recordId,expected,next:{schemaVersion:1,stateVersion:version,stateJson},deadline,signal,beforePublish});
+ if(result?.status==='denied')return {status:'denied'};
  if(result?.status==='conflict')return {status:'conflict'};
  if(result?.status==='committed'&&result.version===version)return {status:'committed',version};
  }catch{}

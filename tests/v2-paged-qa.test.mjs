@@ -47,3 +47,12 @@ test('missing or corrupt immutable pages fail closed; no fallback to legacy aggr
  await assert.rejects(t.readStrong({collection,recordId,deadline:deadline()}),/CORRUPT_PAGED_PAGE/);
  assert.equal(f.puts(),0);
 });
+
+test('revocation during staging denies head publication and leaves original snapshot visible',async()=>{
+ const f=api(),runtime=await runtimeFor(f.request),t=createPagedQaTransport({runtime});
+ await t.initializeReviewedSnapshot({initial:make(empty(),'v0'),deadline:deadline()});
+ let checks=0;const a=createSharedQaRequestStore({runtime,context:ctx('a'),resolveAdmission:({context})=>({...context,allowed:++checks<4}),storageMode:'paged-qa'});
+ const s=await a.read();s.state.bookings.push({id:'a'});
+ assert.equal((await a.compareAndSet(s.version,s.state,'va',()=>true)).status,'denied');assert.equal(f.puts(),0);
+ assert.equal((await t.readStrong({collection,recordId,deadline:deadline()})).stateVersion,'v0');
+});
