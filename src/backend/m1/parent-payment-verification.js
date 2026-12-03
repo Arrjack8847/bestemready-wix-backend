@@ -11,7 +11,7 @@ export function createSandboxPaymentLookup({apiKey,merchant,request}){
   if(!r.ok)throw Error("PAYMENT_LOOKUP_UNAVAILABLE");
   const provider=await r.json();
   const owners=[provider?.business_id,provider?.location?.business_id].filter(x=>x!=null);
-  if(owners.length||provider?.id!==providerId||typeof provider.reference_number!=="string"||!(/^(p5|m4)-[a-f0-9]{32}$/.test(provider.reference_number)))return {merchant,provider};
+  if(owners.length||provider?.id!==providerId||typeof provider.reference_number!=="string"||!(/^(?:(?:p5|m4)-[a-f0-9]{32}|deposit-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.test(provider.reference_number)))return {merchant,provider};
   // HitPay's detail response may omit the business ID. Corroborate ownership
   // through the business-key-scoped list and the account's locations.
   const headers={"X-BUSINESS-API-KEY":apiKey,"X-Requested-With":"XMLHttpRequest",Accept:"application/json"};
