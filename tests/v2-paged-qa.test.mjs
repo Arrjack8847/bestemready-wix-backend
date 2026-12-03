@@ -56,3 +56,34 @@ test('revocation during staging denies head publication and leaves original snap
  assert.equal((await a.compareAndSet(s.version,s.state,'va',()=>true)).status,'denied');assert.equal(f.puts(),0);
  assert.equal((await t.readStrong({collection,recordId,deadline:deadline()})).stateVersion,'v0');
 });
+
+test('immutable page IO runs concurrently but stays bounded and reconstructs exact ordered bytes',async()=>{
+ const f=api();let active=0,peak=0;
+ const runtime=await runtimeFor(async(url,init)=>{
+  active++;peak=Math.max(peak,active);
+  try{await new Promise(resolve=>setTimeout(resolve,1));return await f.request(url,init);}
+  finally{active--;}
+ });
+ const t=createPagedQaTransport({runtime}),state=empty();
+ for(let i=0;i<10;i++)state.audit.push({memo:String(i).repeat(45000)});
+ const initial=make(state,'v0');
+ assert.equal((await t.initializeReviewedSnapshot({initial,deadline:deadline()})).status,'created');
+ assert.ok(peak>1&&peak<=4);peak=0;
+ const result=await t.readStrong({collection,recordId,deadline:deadline()});
+ assert.equal(result.stateJson,initial.stateJson);assert.ok(peak>1&&peak<=4);assert.equal(active,0);
+});
+test('failed page batch drains outstanding reads and prevents publication',async()=>{
+ const f=api();let fail=false,active=0;
+ const runtime=await runtimeFor(async(url,init)=>{
+  active++;try{
+   await new Promise(resolve=>setTimeout(resolve,1));
+   if(fail&&init.method==='POST')throw Error('PAGE_STAGE_FAILED');
+   return await f.request(url,init);
+  }finally{active--;}
+ });
+ const t=createPagedQaTransport({runtime});await t.initializeReviewedSnapshot({initial:make(empty(),'v0'),deadline:deadline()});
+ const s=empty();for(let i=0;i<8;i++)s.audit.push({memo:String(i).repeat(45000)});
+ fail=true;const result=await t.conditionalReplace({collection,recordId,expected:'v0',next:make(s,'v1'),deadline:deadline(),beforePublish:async()=>true});
+ assert.equal(result.status,'unconfirmed');assert.equal(active,0);assert.equal(f.puts(),0);
+ assert.equal((await t.readStrong({collection,recordId,deadline:deadline()})).stateVersion,'v0');
+});
