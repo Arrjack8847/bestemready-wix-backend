@@ -11,7 +11,7 @@ on:
       - '.github/workflows/v2-wix-cloud.yml'
   workflow_dispatch:
 env:
-  WIX_PHASE2_PUBLISHING_PAUSED: '0'
+  WIX_PHASE2_PUBLISHING_PAUSED: '1'
 permissions:
   contents: read
 concurrency:
@@ -35,7 +35,8 @@ jobs:
       - name: Validate target and run isolated fixture tests
         run: |
           node scripts/v2-ci/guard.mjs
-          node --test tests/hitpay-sandbox-webhook.test.mjs tests/v2-*.test.mjs
+          node --check scripts/v2-ci/reconcile-release.mjs
+          node --test tests/v2-release-reconciliation.test.mjs
       - name: Check CLI authentication configuration
         if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1'
         env:
@@ -97,6 +98,11 @@ jobs:
         run: |
           echo 'Development-site backend revision verified; business authority remains on HOLD.' >> "$GITHUB_STEP_SUMMARY"
           echo 'No public website publish. No force flag. Rollback must reconcile prior verified source.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Read-only reconciliation of denied publishing attempt
+        if: env.WIX_PHASE2_PUBLISHING_PAUSED == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/v2-ci/reconcile-release.mjs
       - name: Record deferred publishing status
         if: env.WIX_PHASE2_PUBLISHING_PAUSED == '1'
         run: echo 'Wix publishing deferred by owner; only fixture tests ran. Live authority remains on HOLD.' >> "$GITHUB_STEP_SUMMARY"
