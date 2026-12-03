@@ -161,7 +161,7 @@ jobs:
           const abortedRef='wix-v2-release-aborted-'+denied;
           for(const [k,v] of oldAborted){
             assert.equal(k,abortedRef,'Unknown aborted V2 release');
-            assert.equal(v,denied,'Aborted revision mismatch');
+            assert.match(v,/^[a-f0-9]{40}$/,'Invalid reconciliation evidence revision');
             assert.equal(oldIntents.get('wix-v2-release-intent-'+denied),denied,'Missing original release intent');
             assert.ok(!oldVerified.has('wix-v2-release-verified-'+denied),'Conflicting V2 release outcome');
           }
@@ -172,7 +172,24 @@ jobs:
             if(oldVerified.get(k.replace('-intent-','-verified-'))===v)continue;
             assert.equal(v,denied,'Unresolved prior V2 release');
             assert.ok(!oldVerified.has(k.replace('-intent-','-verified-')),'Conflicting V2 verification');
-            if(oldAborted.get(abortedRef)===denied)continue;
+            const recorded=oldAborted.get(abortedRef);
+            if(recorded){
+              // Evidence tags reference the reconciliation commit, not the old failed
+              // source commit (the Actions token was denied that historical ref write).
+              const ancestry=await get('/compare/'+recorded+'...'+sha);
+              assert.ok(['ahead','identical'].includes(ancestry.status),'Reconciliation evidence is outside main ancestry');
+              const evidenceRuns=await get('/actions/runs?head_sha='+recorded+'&event=push&per_page=100');
+              assert.ok(Array.isArray(evidenceRuns.workflow_runs)&&evidenceRuns.workflow_runs.length<100,'Unbounded reconciliation run history');
+              const successful=evidenceRuns.workflow_runs.filter(r=>r.head_sha===recorded&&r.name==='I3 Wix main cloud preview and guarded release'&&r.status==='completed'&&r.conclusion==='success'&&r.head_branch==='main');
+              let accepted=false;
+              for(const run of successful){
+                const evidenceJobs=await get('/actions/runs/'+run.id+'/jobs?per_page=100');
+                const job=evidenceJobs.jobs.find(j=>j.name==='compile-preview'&&j.conclusion==='success');
+                if(job?.steps?.some(x=>x.name==='Read-only release preflight'&&x.conclusion==='success')&&job.steps.some(x=>x.name==='Publish isolated development site source once'&&x.conclusion==='skipped')&&job.steps.some(x=>x.name==='Verify exact published revision and original sandbox receiver'&&x.conclusion==='skipped')){accepted=true;break;}
+              }
+              assert.ok(accepted,'Aborted release evidence has no successful reconciliation-only run');
+              continue;
+            }
             const run=await get('/actions/runs/47050015785');
             assert.equal(run.head_sha,denied);
             assert.equal(run.name,'V2 Wix cloud compilation and preview');
@@ -196,9 +213,10 @@ jobs:
             reconcile=true;
           }
           if(reconcile){
-            const created=await request('/git/refs',{method:'POST',body:JSON.stringify({ref:'refs/tags/'+abortedRef,sha:denied})});
+            const created=await request('/git/refs',{method:'POST',body:JSON.stringify({ref:'refs/tags/'+abortedRef,sha})});
             assert.equal(created.status,201,'Aborted release record unconfirmed; retain intent');
-            assert.equal((await get('/git/ref/tags/'+abortedRef)).object.sha,denied);
+            assert.equal((await get('/git/ref/tags/'+abortedRef)).object.sha,sha);
+            console.log('Aborted source '+denied+'; reconciliation evidence revision '+sha);
             appendFileSync(process.env.GITHUB_OUTPUT,'ready=false\n');
             console.log('B1.4: prior V2 permission-denied release recorded as aborted, not verified. No publication in this run.');
             process.exit(0);
