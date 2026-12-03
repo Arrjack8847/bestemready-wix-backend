@@ -16,6 +16,7 @@ import {validateParentEmailSubmission} from './parent-email-submission.js';
 import {requestParentOtp} from './parent-otp-request.js';
 import {dispatchParentConsent} from './parent-consent.js';
 import {dispatchParentCheckout,createSandboxMembershipRequest} from './parent-membership-checkout.js';
+import {createSandboxPaymentLookup} from './parent-payment-verification.js';
 const getSecretValue=elevate(secrets.getSecretValue);
 const origins=new Set(['http://localhost:8000','http://127.0.0.1:8000','http://localhost:5173','http://127.0.0.1:5173','https://turbo-acorn-4jv4xq747rpgc7xqj-8000.app.github.dev']);
 const header=(request,name)=>{const values=Object.entries(request.headers||{}).filter(([k])=>k.toLowerCase()===name).map(([,v])=>v);return values.length===1&&typeof values[0]==='string'?values[0]:'';};
@@ -56,11 +57,11 @@ export async function studentAuthPost(req){
    const result=await dispatchParentConsent({input,token:authorization.slice(7),db,crypto,clock});
    return reply(origin,result.http,result.body);
   }
-  if(['parent-checkout-create','parent-checkout-status'].includes(input?.action)){
+  if(['parent-checkout-create','parent-checkout-status','parent-payment-verify'].includes(input?.action)){
    if(req.query?.rc!=='test-site'||proofToken)return bad(403,'SIGN_IN_REFUSED');
    const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',WIX_DEV_DATA_API_KEY:await secret('DEV_DATA_API_KEY'),PARENT_AUTH_SECRET:await secret('PARENT_AUTH_SECRET')};
    const db=createWixStore(env,request),crypto=createAuthCrypto(env),clock={now:()=>Date.now()};
-   const result=await dispatchParentCheckout({input,token:authorization.slice(7),db,crypto,clock,providerFor:async()=>createSandboxMembershipRequest({apiKey:await secret('HITPAY_SANDBOX_API_KEY'),request})});
+   const result=await dispatchParentCheckout({input,token:authorization.slice(7),db,crypto,clock,providerFor:async()=>createSandboxMembershipRequest({apiKey:await secret('HITPAY_SANDBOX_API_KEY'),request}),lookupFor:async()=>createSandboxPaymentLookup({apiKey:await secret('HITPAY_SANDBOX_API_KEY'),merchant:await secret('HITPAY_BUSINESS_ID'),request})});
    return reply(origin,result.http,result.body);
   }
   if(['register','nickname-login','nickname-status','nickname-logout','nickname-progress-read','nickname-course-select','nickname-progress-save','nickname-quiz-start','nickname-quiz-submit'].includes(input?.action)){

@@ -1,4 +1,5 @@
-// P5 initial enrollment only; no entitlement, recurring mandate or payment verification.
+// P5-P6 initial enrollment only; no student membership activation or recurring mandate.
+import {validateEnrollmentPayment} from './parent-payment-verification.js';
 import {createPreviewSessionAccess} from "./parent-auth/preview-otp.js";
 import {NOTICE_VERSION} from "./parent-auth/family-preview.js";
 export const CHECKOUT_TERMS="preview-initial-membership-v1";
@@ -21,9 +22,10 @@ export function createSandboxMembershipRequest({apiKey,request}){
   return {providerId:p.id,checkoutUrl:p.url};
  };
 }
-export async function dispatchParentCheckout({input,token="",db,crypto,clock,providerFor}){
+export async function dispatchParentCheckout({input,token="",db,crypto,clock,providerFor,lookupFor}){
  try{
-  const statusOnly=input?.action==="parent-checkout-status";
+  const verifying=input?.action==="parent-payment-verify";
+  const statusOnly=input?.action==="parent-checkout-status"||verifying;
   if(statusOnly?!exact(input,["action"]):input?.action!=="parent-checkout-create"||!exact(input,["action","accepted","termsVersion"])||input.accepted!==true||input.termsVersion!==CHECKOUT_TERMS)return reply(400,"INVALID_INPUT");
   const sessions=createPreviewSessionAccess({store:db,crypto,clock,accountType:"parent-test"});
   async function authority(){
@@ -38,12 +40,35 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
   function decode(row){
    if(!row)return null;
    const p=JSON.parse(row.stateJson);
-   if(row.environment!=="sandbox-qa"||typeof row.stateVersion!=="string"||p.scope!==scope||p.parentId!==parentId||p.amountMinor!==36000||p.currency!=="MYR"||p.termsVersion!==CHECKOUT_TERMS||!/^p5-[a-f0-9]{32}$/.test(p.reference)||!Number.isSafeInteger(p.createdAt)||p.createdAt>clock.now()||!["reserved","bound"].includes(p.status)||(p.status==="bound"&&(!id(p.providerId)||!sandboxCheckoutUrl(p.checkoutUrl))))throw Error("INVALID_CHECKOUT");
+   if(row.environment!=="sandbox-qa"||typeof row.stateVersion!=="string"||p.scope!==scope||p.parentId!==parentId||p.amountMinor!==36000||p.currency!=="MYR"||p.termsVersion!==CHECKOUT_TERMS||!/^p5-[a-f0-9]{32}$/.test(p.reference)||!Number.isSafeInteger(p.createdAt)||p.createdAt>clock.now()||!["reserved","bound","verified"].includes(p.status)||(p.status!=="reserved"&&(!id(p.providerId)||!sandboxCheckoutUrl(p.checkoutUrl)))||(p.status==="verified"&&(!id(p.paymentId)||!Number.isSafeInteger(p.verifiedAt)||p.verifiedAt<p.createdAt||p.verifiedAt>clock.now())))throw Error("INVALID_CHECKOUT");
    return p;
   }
-  async function present(row){const p=decode(row);if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");if(!p)return reply(200,"CHECKOUT_AVAILABLE",{amountMinor:36000,currency:"MYR",termsVersion:CHECKOUT_TERMS});if(p.status==="bound")return reply(200,"PAYMENT_PENDING",{amountMinor:36000,currency:"MYR",checkoutUrl:p.checkoutUrl});return reply(409,"RECONCILIATION_REQUIRED");}
+  async function present(row){const p=decode(row);if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");if(!p)return reply(200,"CHECKOUT_AVAILABLE",{amountMinor:36000,currency:"MYR",termsVersion:CHECKOUT_TERMS});if(p.status==="verified")return reply(200,"PAYMENT_VERIFIED",{amountMinor:36000,currency:"MYR"});if(p.status==="bound")return reply(200,"PAYMENT_PENDING",{amountMinor:36000,currency:"MYR",checkoutUrl:p.checkoutUrl});return reply(409,"RECONCILIATION_REQUIRED");}
   const old=await db.get(C,key);
-  if(old||statusOnly)return await present(old);
+  if(verifying||(statusOnly&&decode(old)?.status==="verified")){
+   const p=decode(old);if(!p||p.status==="reserved")return await present(old);
+   if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
+   let observation;
+   try{const lookup=await lookupFor();observation=await lookup(p.providerId);}catch{return reply(503,"PAYMENT_LOOKUP_UNAVAILABLE");}
+   const evidence=validateEnrollmentPayment(p,observation);
+   if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
+   if(!evidence.ok)return reply(evidence.status==="PAYMENT_PENDING"?200:409,evidence.status,evidence.status==="PAYMENT_PENDING"?{amountMinor:36000,currency:"MYR",checkoutUrl:p.checkoutUrl}:{});
+   if(p.status==="verified"&&p.paymentId!==evidence.paymentId)return reply(409,"PAYMENT_REVIEW_REQUIRED");
+   // One provider payment may satisfy at most one enrollment. Durable claim survives CAS conflicts.
+   const claimKey="p6-"+crypto.identityDigest("m1-p6-payment-binding",evidence.paymentId);
+   const binding={scope:"m1-p6-payment-binding",parentId,reference:p.reference,providerId:p.providerId,paymentId:evidence.paymentId,amountMinor:36000,currency:"MYR"};
+   const claim=await db.get(C,claimKey);
+   if(!claim)await db.insert(C,claimKey,encode(binding));
+   const confirmed=await db.get(C,claimKey);
+   if(confirmed?.environment!=="sandbox-qa"||typeof confirmed.stateVersion!=="string"||Object.entries(binding).some(([k,v])=>JSON.parse(confirmed.stateJson)[k]!==v))return reply(409,"PAYMENT_REVIEW_REQUIRED");
+   if(p.status==="verified")return await present(old);
+   const next=encode({...p,status:"verified",paymentId:evidence.paymentId,verifiedAt:clock.now()});
+   const won=await db.replaceIfVersion(C,key,old.stateVersion,next);
+   const fresh=await db.get(C,key),record=decode(fresh);
+   if(record?.status!=="verified"||record.paymentId!==evidence.paymentId||record.providerId!==p.providerId||record.reference!==p.reference||(won===true&&fresh.stateVersion!==next.stateVersion))return reply(409,"RECONCILIATION_REQUIRED");
+   return await present(fresh);
+  }
+  if(old||statusOnly){if(decode(old)?.status==="verified")return reply(409,"PAYMENT_VERIFICATION_REQUIRED");return await present(old);}
   // Resolve configuration before reserving. One pending enrollment per parent. Never automatically retry a POST.
   const provider=await providerFor();
   if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
