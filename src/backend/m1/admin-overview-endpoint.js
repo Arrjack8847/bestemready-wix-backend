@@ -1,3 +1,5 @@
+import {sandboxCheckoutUrl} from "./parent-membership-checkout.js";
+import {validateEnrollmentPayment} from "./parent-payment-verification.js";
 import {createQaAdminAuth} from "./qa-admin-auth.js";
 import {adminReport} from "./admin-reports.js";
 import {adminActivity} from "./admin-activity.js";
@@ -72,6 +74,13 @@ export async function adminOverviewPost(req){
   if(logout){const result=await (await qa()).logout(token);return reply(200,result);}
   const resolveStaff=async()=>token?await (await qa()).actor(token):resolveOverviewStaff({enabled:await secret('COMBINED_STAFF_ENABLED'),roster:await secret('COMBINED_STAFF_ROSTER_JSON'),key});
   if(!await resolveStaff())return reply(403,{ok:false,status:'ADMIN_ACCESS_REQUIRED'});
+  if(input?.action==='hitpay-checkout-diagnostic'){
+   if(Object.keys(input).length!==2||typeof input.reference!=='string'||!/^p5-[a-f0-9]{32}$/.test(input.reference))return reply(400,{ok:false,status:'INVALID_INPUT'});
+   const actor=await resolveStaff();if(!actor?.permissions.includes('finance:read'))return reply(403,{ok:false,status:'ADMIN_ACCESS_REQUIRED'});
+   const result=await diagnoseSandboxCheckout({secret,request,reference:input.reference});
+   const fresh=await resolveStaff();if(!fresh||fresh.staffId!==actor.staffId||fresh.version!==actor.version)return reply(403,{ok:false,status:'ADMIN_ACCESS_REQUIRED'});
+   return reply(200,result);
+  }
   // B2: explicitly invoked staff-only, read-only sandbox credential probe.
   if(input?.action==='hitpay-sandbox-probe'){
    if(Object.keys(input).length!==1)return reply(400,{ok:false,status:'INVALID_INPUT'});
@@ -103,4 +112,35 @@ async function probeHitPaySandbox({secret,request}){
   if(typeof owner!=='string'||!owner)return out('ACCEPTED','UNCONFIRMED',http);
   return out('ACCEPTED',owner===merchant?'MATCH':'MISMATCH',http);
  }catch{return out('RESPONSE_UNCONFIRMED','UNCONFIRMED',http);}
+}
+
+async function diagnoseSandboxCheckout({secret,request,reference}){
+ const out=(finding,httpStatus=null)=>({ok:true,status:'HITPAY_CHECKOUT_DIAGNOSTIC',finding,httpStatus});
+ let key,merchant;
+ try{key=await secret('HITPAY_SANDBOX_API_KEY');merchant=await secret('HITPAY_BUSINESS_ID');}catch{return out('CONFIG_REQUIRED');}
+ const headers={'X-BUSINESS-API-KEY':key,'X-Requested-With':'XMLHttpRequest','Accept':'application/json','Content-Type':'application/x-www-form-urlencoded'};
+ const base='https://api.sandbox.hit-pay.com/v1/payment-requests';
+ let r,rows,payload;
+ try{r=await request(base+'?'+new URLSearchParams({search:reference,per_page:'100',current_page:'1'}).toString(),{method:'GET',headers,redirect:'error'});}catch{return out('SEARCH_TRANSPORT_ERROR');}
+ const code=Number.isInteger(r.status)&&r.status>=100&&r.status<=599?r.status:null;
+ if(!r.ok)return out('SEARCH_HTTP_ERROR',code);
+ try{payload=await r.json();rows=Array.isArray(payload)?payload:payload?.data;}catch{return out('SEARCH_FORMAT_ERROR',code);}
+ if(!Array.isArray(rows)||rows.some(x=>!x||typeof x!=='object'||typeof x.id!=='string'||!(/^[A-Za-z0-9_-]{1,128}$/.test(x.id))||!(x.reference_number==null||typeof x.reference_number==='string')))return out('SEARCH_FORMAT_ERROR',code);
+ if(rows.length>=100||payload.next_page_url||payload.links?.next||Number(payload.last_page??payload.meta?.last_page??1)>1||Number(payload.total??payload.meta?.total??rows.length)>rows.length)return out('SEARCH_INCOMPLETE',code);
+ const matches=rows.filter(x=>x.reference_number===reference);
+ if(matches.length===0)return out('NO_EXACT_MATCH',code);
+ if(matches.length!==1)return out('MULTIPLE_MATCHES',code);
+ const providerId=matches[0].id;let detail;
+ try{r=await request(base+'/'+encodeURIComponent(providerId),{method:'GET',headers,redirect:'error'});}catch{return out('DETAIL_TRANSPORT_ERROR');}
+ const detailCode=Number.isInteger(r.status)&&r.status>=100&&r.status<=599?r.status:null;
+ if(!r.ok)return out('DETAIL_HTTP_ERROR',detailCode);
+ try{detail=await r.json();}catch{return out('DETAIL_FORMAT_ERROR',detailCode);}
+ if(detail?.id!==providerId||detail.reference_number!==reference||!/^360(?:\.0{1,2})?$/.test(String(detail.amount))||String(detail.currency).toUpperCase()!=='MYR')return out('DETAIL_MISMATCH',detailCode);
+ const owners=[detail.business_id,detail.location?.business_id].filter(x=>x!=null);
+ if(!owners.length||owners.some(x=>x!==merchant))return out('MERCHANT_UNCONFIRMED',detailCode);
+ if(['expired','failed','canceled','inactive'].includes(detail.status))return out('CHECKOUT_TERMINAL',detailCode);
+ if(!sandboxCheckoutUrl(detail.url))return out('CHECKOUT_URL_UNCONFIRMED',detailCode);
+ if(detail.allow_repeated_payments!==false)return out('REPEAT_SETTING_UNCONFIRMED',detailCode);
+ const v=validateEnrollmentPayment({reference,providerId},{merchant,provider:detail});
+ return out(v.ok?'MATCH_COMPLETED':v.status==='PAYMENT_PENDING'?'MATCH_PENDING':'PAYMENT_EVIDENCE_UNCONFIRMED',detailCode);
 }
