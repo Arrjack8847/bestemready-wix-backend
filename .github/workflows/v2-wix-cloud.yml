@@ -61,6 +61,9 @@ jobs:
           echo 'Standalone sync-types previously returned 403; testing the documented CI preview command independently.'
           npm run wix -- preview --help
           npm run wix -- publish --help
+      - name: Stamp isolated source revision
+        if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1'
+        run: node scripts/v2-ci/release-dev.mjs stamp
       - name: Check branch head and reserve unique preview attempt
         if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1'
         id: claim
@@ -73,11 +76,27 @@ jobs:
           CI: 'true'
         run: |
           npm run wix -- preview --source local
-      - name: Record release boundary
+      - name: Verify existing dev receiver and reserve unique release
+        id: release
         if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1' && steps.claim.outputs.claimed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/v2-ci/release-dev.mjs claim
+      - name: Publish only isolated Wix development source
+        if: steps.release.outputs.claimed == 'true'
+        env:
+          CI: 'true'
+        run: npm run wix -- publish --source local --approve-preview
+      - name: Verify published revision and preserve old receiver
+        if: steps.release.outputs.claimed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/v2-ci/release-dev.mjs verify
+      - name: Record release boundary
+        if: steps.release.outputs.claimed == 'true'
         run: |
-          echo 'Wix preview completed; HTTP function runtime acceptance is NOT established.' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Live publishing remains gated: do not use default-branch publish or retry an uncertain release.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Development-site backend revision verified; business authority remains on HOLD.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'No public website publish. No force flag. Rollback must reconcile prior verified source.' >> "$GITHUB_STEP_SUMMARY"
       - name: Record deferred publishing status
         if: env.WIX_PHASE2_PUBLISHING_PAUSED == '1'
         run: echo 'Wix publishing deferred by owner; only fixture tests ran. Live authority remains on HOLD.' >> "$GITHUB_STEP_SUMMARY"
