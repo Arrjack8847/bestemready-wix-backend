@@ -1,9 +1,10 @@
 import {createHash} from 'crypto';
+import {isPagedQaTransport,pagedMaxBytes} from './wix-paged-qa-transport.js';
 import {createAdmissionAuthority,bounded} from './wix-admission.js';
 const arrays=['attempts','students','periods','payments','outbox','rates','sessions','refunds','audit','bookings','strikes','commands','waitlist','offers','attendance','grants'];
 const token=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 export function createWixAdmissionStorage({transport,collection,recordId,scope,maxBytes=100000,authorize,clock=Date.now,maxMs=5000,maxAttempts=3}){
- if(scope!=='isolated-wix-preview'||!token(collection)||!token(recordId)||!Number.isSafeInteger(maxBytes)||maxBytes<1024||maxBytes>100000||typeof transport?.readStrong!=='function'||typeof transport?.conditionalReplace!=='function')throw Error('WIX_ADMISSION_STORAGE_REQUIRED');
+ if(scope!=='isolated-wix-preview'||!token(collection)||!token(recordId)||!Number.isSafeInteger(maxBytes)||maxBytes<1024||maxBytes>(isPagedQaTransport(transport)?pagedMaxBytes:100000)||typeof transport?.readStrong!=='function'||typeof transport?.conditionalReplace!=='function')throw Error('WIX_ADMISSION_STORAGE_REQUIRED');
  function validate(state){
   if(!state||!arrays.every(k=>Array.isArray(state[k])))throw Error('INVALID_STATE');
   const unique=(rows,key)=>{const values=rows.map(r=>r[key]);if(values.some(x=>typeof x!=='string'||!x)||new Set(values).size!==values.length)throw Error('UNIQUE_CONSTRAINT')};

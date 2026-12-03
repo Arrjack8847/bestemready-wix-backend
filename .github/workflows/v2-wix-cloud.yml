@@ -36,7 +36,7 @@ jobs:
         run: |
           node scripts/v2-ci/guard.mjs
           node --check scripts/v2-ci/reconcile-release.mjs
-          node --test tests/v2-release-reconciliation.test.mjs tests/v2-cloud-runtime-probe.test.mjs tests/v2-wix-email-budget.test.mjs tests/v2-native-shared-services.test.mjs
+          node --test tests/v2-release-reconciliation.test.mjs tests/v2-cloud-runtime-probe.test.mjs tests/v2-wix-email-budget.test.mjs tests/v2-native-shared-services.test.mjs tests/v2-paged-qa.test.mjs
       - name: Check CLI authentication configuration
         if: env.WIX_PHASE2_PUBLISHING_PAUSED != '1'
         env:

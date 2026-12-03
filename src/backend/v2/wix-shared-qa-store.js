@@ -4,12 +4,13 @@
 import {createHmac,createHash,randomUUID} from 'crypto';
 import {requireQaRuntime} from './wix-qa-runtime.js';
 import {createWixRestTransport} from './wix-rest-transport.js';
+import {createPagedQaTransport,pagedMaxBytes} from './wix-paged-qa-transport.js';
 import {createWixAdmissionStorage} from './wix-request-storage.js';
 const nativeStores=new WeakMap();
 export function requireSharedQaStore(runtime,store){requireQaRuntime(runtime);if(nativeStores.get(store)!==runtime)throw Error('SHARED_QA_STORE_REQUIRED');return store;}
 const collection='V2ProviderAcceptance',recordId='qa-v2-phase2-authority-20261203-001';
 const token=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x)&&x!=='absent';
-export function createSharedQaRequestStore({runtime,context,resolveAdmission}={}){
+export function createSharedQaRequestStore({runtime,context,resolveAdmission,storageMode='bounded-fixture'}={}){
  const {clock,shardKey}=requireQaRuntime(runtime);
  if(!context||!['identity','operation','requestId'].every(k=>token(context[k]))||!Number.isSafeInteger(context.expiresAt)||context.expiresAt<=clock()||typeof resolveAdmission!=='function')throw Error('SHARED_QA_REQUEST_REQUIRED');
  const bound=Object.freeze({...context});
@@ -19,8 +20,10 @@ export function createSharedQaRequestStore({runtime,context,resolveAdmission}={}
   const p=await resolveAdmission({context:bound,snapshot,now,signal});
   return p?.allowed===true&&p.identity===bound.identity&&p.operation===bound.operation&&p.requestId===bound.requestId&&p.expiresAt===bound.expiresAt&&clock()<bound.expiresAt&&!signal?.aborted;
  };
- const transport=createWixRestTransport({runtime,recordId,collectionName:collection});
- const storage=createWixAdmissionStorage({transport,collection,recordId,scope:'isolated-wix-preview',clock,authorize:async ({identity,operation,...rest})=>identity===bound.identity&&operation===bound.operation&&await auth(rest)});
+ if(!['bounded-fixture','paged-qa'].includes(storageMode))throw Error('QA_STORAGE_MODE_REQUIRED');
+ const paged=storageMode==='paged-qa';
+ const transport=paged?createPagedQaTransport({runtime}):createWixRestTransport({runtime,recordId,collectionName:collection});
+ const storage=createWixAdmissionStorage({transport,collection,recordId,scope:'isolated-wix-preview',maxBytes:paged?pagedMaxBytes:100000,clock,authorize:async ({identity,operation,...rest})=>identity===bound.identity&&operation===bound.operation&&await auth(rest)});
  const secret=Buffer.from(shardKey,'hex');
  const opaque=(domain,...parts)=>createHmac('sha256',secret).update(JSON.stringify([domain,...parts])).digest('hex');
  async function read(){
