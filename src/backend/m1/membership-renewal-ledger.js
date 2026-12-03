@@ -17,8 +17,14 @@ export async function readRenewalLedger({db,crypto,initial}){
   if(!claim||claim.environment!=="sandbox-qa"||Object.entries(expected).some(([k,v])=>JSON.parse(claim.stateJson)[k]!==v))throw Error("INVALID_RENEWAL_PAYMENT");
   payments.add(e.paymentId);references.add(e.reference);expiresAt=e.expiresAt;last=e.verifiedAt;
  }
+ const closed=r.closed??[];
+ const terminalProof=p=>{const t=p?.terminalProof;return !!t&&id(t.providerId)&&["expired","canceled"].includes(t.status)&&Number.isSafeInteger(t.observedAt)&&t.observedAt>=p.createdAt&&(p.status!=="bound"||p.providerId===t.providerId);};
+ const validAttempt=p=>p&&/^m4-[a-f0-9]{32}$/.test(p.reference??"")&&Number.isSafeInteger(p.createdAt)&&p.createdAt>=initial.activatedAt&&Number.isSafeInteger(p.previousExpiresAt)&&["reserved","bound"].includes(p.status)&&(p.status!=="bound"||id(p.providerId)&&typeof p.checkoutUrl==="string");
+ if(!Array.isArray(closed)||closed.length>100)throw Error("INVALID_CLOSED_RENEWALS");
+ for(const p of closed){if(!validAttempt(p)||references.has(p.reference)||!terminalProof(p)||p.paymentId!=null)throw Error("INVALID_CLOSED_RENEWAL");references.add(p.reference);}
  const p=r.pending;
  if(p!==null&&(!p||!/^m4-[a-f0-9]{32}$/.test(p.reference??"")||references.has(p.reference)||p.previousExpiresAt!==expiresAt||!Number.isSafeInteger(p.createdAt)||p.createdAt<last||!["reserved","bound"].includes(p.status)||(p.status==="bound"&&(!id(p.providerId)||typeof p.checkoutUrl!=="string"))))throw Error("INVALID_RENEWAL_PENDING");
+ if(p?.terminalProof&&!terminalProof(p))throw Error("INVALID_RENEWAL_TERMINAL_PROOF");
  const fresh=await db.get(C,key);if(!fresh||fresh.stateVersion!==row.stateVersion||fresh.stateJson!==row.stateJson)throw Error("RENEWAL_CHANGED");
  return {key,row,record:r,expiresAt};
 }
