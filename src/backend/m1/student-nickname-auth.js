@@ -1,3 +1,4 @@
+import {studentCertificates} from "./digital-certificates.js";
 import {studentLevelRewards} from "./level-rewards.js";
 import {studentChallenges} from "./learning-challenges.js";
 import {studentStreak} from "./learning-streak.js";
@@ -95,6 +96,10 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
     if(!decision.ok){refusal=reply(decision.status==="INVALID_INPUT"?400:decision.status==="PROGRESSION_UNAVAILABLE"||decision.status==="PROGRESSION_CHANGED"?503:403,decision.status);return null;}
     const fresh=await resolveActive();return fresh?.studentId===actor.studentId?fresh:null;
    };
+   if(input?.action==="nickname-certificates"){
+    const resolveAccount=async()=>{const s=await readSession(token);if(!s)return null;const a=s.account;return {accountId:s.row.accountId,studentId:a.studentId,nickname:a.nickname,nicknameKey:a.nicknameKey,registeredAt:a.registeredAt,stateVersion:a.stateVersion,accountStatus:a.accountStatus};};
+    const result=await studentCertificates({input,db,clock,resolveAccount});return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="INVALID_INPUT"?400:503,body:result};
+   }
    if(input?.action==="nickname-level-rewards"){
     const result=await studentLevelRewards({input,db,clock,resolveStudent});return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="INVALID_INPUT"?400:503,body:result};
    }
