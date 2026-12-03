@@ -1,4 +1,5 @@
 // P5-P6 initial enrollment only; no student membership activation or recurring mandate.
+import {dispatchMembershipRenewal} from "./membership-renewal.js";
 import {enrollPaidNickname} from "./paid-nickname-enrollment.js";
 import {savePaidStudentDetails} from "./paid-student-details.js";
 import {validateEnrollmentPayment} from './parent-payment-verification.js';
@@ -15,9 +16,9 @@ export function sandboxCheckoutUrl(value){try{const u=new URL(value);return type
 export function createSandboxMembershipRequest({apiKey,request}){
  if(typeof apiKey!=="string"||!apiKey.trim())throw Error("SANDBOX_CONFIG_REQUIRED");
  return async reference=>{
-  if(!/^p5-[a-f0-9]{32}$/.test(reference))throw Error("INVALID_REFERENCE");
+  if(!/^(p5|m4)-[a-f0-9]{32}$/.test(reference))throw Error("INVALID_REFERENCE");
   // Explicit sandbox endpoint, fixed amount, no customer PII or real payment credentials.
-  const r=await request("https://api.sandbox.hit-pay.com/v1/payment-requests",{method:"POST",headers:{"X-BUSINESS-API-KEY":apiKey,"X-Requested-With":"XMLHttpRequest","Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({amount:360,currency:"MYR",purpose:"BE STEM READY initial membership sandbox",reference_number:reference,allow_repeated_payments:"false",send_email:"false",send_sms:"false",expires_after:"30 mins",webhook:"https://designerbestemread.wixstudio.com/my-site-1/_functions/hitpaySandbox?rc=test-site"}),redirect:"error"});
+  const r=await request("https://api.sandbox.hit-pay.com/v1/payment-requests",{method:"POST",headers:{"X-BUSINESS-API-KEY":apiKey,"X-Requested-With":"XMLHttpRequest","Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({amount:360,currency:"MYR",purpose:reference.startsWith("m4-")?"BE STEM READY membership renewal sandbox":"BE STEM READY initial membership sandbox",reference_number:reference,allow_repeated_payments:"false",send_email:"false",send_sms:"false",expires_after:"30 mins",webhook:"https://designerbestemread.wixstudio.com/my-site-1/_functions/hitpaySandbox?rc=test-site"}),redirect:"error"});
   if(!r.ok)throw Error("PROVIDER_UNCONFIRMED");
   const p=await r.json();
   if(!id(p?.id)||!sandboxCheckoutUrl(p.url)||p.reference_number!==reference||String(p.currency).toUpperCase()!=="MYR"||!/^360(?:\.0{1,2})?$/.test(String(p.amount))||p.status!=="pending")throw Error("PROVIDER_UNCONFIRMED");
@@ -26,11 +27,12 @@ export function createSandboxMembershipRequest({apiKey,request}){
 }
 export async function dispatchParentCheckout({input,token="",db,crypto,clock,providerFor,lookupFor,studentCryptoFor}){
  try{
+  const renewal=["parent-renewal-status","parent-renewal-create","parent-renewal-verify"].includes(input?.action);
   const details=input?.action==="parent-student-details";
   const enrollment=input?.action==="parent-student-enroll";
   const verifying=input?.action==="parent-payment-verify"||details||enrollment;
   const statusOnly=input?.action==="parent-checkout-status"||verifying;
-  if(enrollment?!exact(input,["action","nickname","pin","confirmPin"]):details?!exact(input,["action","name","birthYear"]):statusOnly?!exact(input,["action"]):input?.action!=="parent-checkout-create"||!exact(input,["action","accepted","termsVersion"])||input.accepted!==true||input.termsVersion!==CHECKOUT_TERMS)return reply(400,"INVALID_INPUT");
+  if(!renewal&&(enrollment?!exact(input,["action","nickname","pin","confirmPin"]):details?!exact(input,["action","name","birthYear"]):statusOnly?!exact(input,["action"]):input?.action!=="parent-checkout-create"||!exact(input,["action","accepted","termsVersion"])||input.accepted!==true||input.termsVersion!==CHECKOUT_TERMS))return reply(400,"INVALID_INPUT");
   const sessions=createPreviewSessionAccess({store:db,crypto,clock,accountType:"parent-test"});
   async function authority(){
    const a=await sessions.resolveIdentity(token);if(!a)return null;
@@ -49,6 +51,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
   }
   async function present(row){const p=decode(row);if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");if(!p)return reply(200,"CHECKOUT_AVAILABLE",{amountMinor:36000,currency:"MYR",termsVersion:CHECKOUT_TERMS});if(p.status==="verified")return reply(200,"PAYMENT_VERIFIED",{amountMinor:36000,currency:"MYR"});if(p.status==="bound")return reply(200,"PAYMENT_PENDING",{amountMinor:36000,currency:"MYR",checkoutUrl:p.checkoutUrl});return reply(409,"RECONCILIATION_REQUIRED");}
   const old=await db.get(C,key);
+  if(renewal)return await dispatchMembershipRenewal({input,initial:decode(old),parentId,db,crypto,clock,authority,providerFor,lookupFor,allowedUrl:sandboxCheckoutUrl});
   if(verifying||(statusOnly&&decode(old)?.status==="verified")){
    const p=decode(old);if(!p||p.status==="reserved")return (details||enrollment)?reply(409,"PAYMENT_VERIFICATION_REQUIRED"):await present(old);
    if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");

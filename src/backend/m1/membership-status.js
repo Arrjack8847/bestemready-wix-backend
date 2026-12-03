@@ -1,4 +1,5 @@
 // M2: read-only initial membership projection. Expiry is derived from the authoritative server clock.
+import {readRenewalLedger} from "./membership-renewal-ledger.js";
 import {initialMembershipEnd} from "./initial-membership.js";
 const C="SandboxBillingState",scope="m1-initial-membership-v1";
 const id=x=>typeof x==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
@@ -27,7 +28,9 @@ export async function readInitialMembership({db,crypto,clock,studentId,accountId
  if(!binding||Object.entries(expected).some(([k,v])=>binding.record[k]!==v))throw Error("MEMBERSHIP_PAYMENT_BINDING_INVALID");
  const fresh=await read(key);
  if(!fresh||fresh.version!==saved.version||JSON.stringify(fresh.record)!==JSON.stringify(m))throw Error("MEMBERSHIP_CHANGED");
+ const ledger=await readRenewalLedger({db,crypto,initial:m});
+ const expiresAt=ledger.expiresAt;
  const now=observe();
  if(m.activatedAt>now)throw Error("MEMBERSHIP_START_IN_FUTURE");
- return {status:now<m.expiresAt?"active":"expired",course:"robot",environment:"sandbox",activatedAt:m.activatedAt,expiresAt:m.expiresAt,remainingDays:Math.max(0,Math.ceil((m.expiresAt-now)/dayMs)),observedAt:now};
+ return {status:now<expiresAt?"active":"expired",course:"robot",environment:"sandbox",activatedAt:m.activatedAt,expiresAt,remainingDays:Math.max(0,Math.ceil((expiresAt-now)/dayMs)),observedAt:now};
 }

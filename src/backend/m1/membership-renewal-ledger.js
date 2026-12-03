@@ -1,0 +1,24 @@
+import {initialMembershipEnd} from "./initial-membership.js";
+export const RENEWAL_SCOPE="m4-renewal-ledger-v1",C="SandboxBillingState";
+const id=x=>typeof x==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
+export const renewalKey=(crypto,studentId)=>"membership-m4-"+crypto.identityDigest(RENEWAL_SCOPE,studentId);
+export const renewalIdentity=m=>({scope:RENEWAL_SCOPE,environment:"sandbox",parentId:m.parentId,studentId:m.studentId,accountId:m.accountId,initialReference:m.reference});
+export const encodeRenewal=(crypto,record)=>({environment:"sandbox-qa",stateVersion:crypto.newVersion(),stateJson:JSON.stringify(record)});
+export async function readRenewalLedger({db,crypto,initial}){
+ const identity=renewalIdentity(initial),key=renewalKey(crypto,initial.studentId),row=await db.get(C,key);
+ if(!row)return {key,row:null,record:{...identity,history:[],pending:null},expiresAt:initial.expiresAt};
+ const r=JSON.parse(row.stateJson);
+ if(row.environment!=="sandbox-qa"||typeof row.stateVersion!=="string"||Object.entries(identity).some(([k,v])=>r[k]!==v)||!Array.isArray(r.history)||r.history.length>120)throw Error("INVALID_RENEWAL_LEDGER");
+ let expiresAt=initial.expiresAt,last=initial.activatedAt;const payments=new Set([initial.paymentId]),references=new Set([initial.reference]);
+ for(const e of r.history){
+  if(!/^m4-[a-f0-9]{32}$/.test(e.reference??"")||references.has(e.reference)||!id(e.providerId)||!id(e.paymentId)||payments.has(e.paymentId)||e.previousExpiresAt!==expiresAt||!Number.isSafeInteger(e.verifiedAt)||e.verifiedAt<last||e.startsAt!==Math.max(expiresAt,e.verifiedAt)||e.expiresAt!==initialMembershipEnd(e.startsAt))throw Error("INVALID_RENEWAL_HISTORY");
+  const claim=await db.get(C,"p6-"+crypto.identityDigest("m1-p6-payment-binding",e.paymentId));
+  const expected={scope:"m4-renewal-payment-binding",parentId:initial.parentId,studentId:initial.studentId,reference:e.reference,providerId:e.providerId,paymentId:e.paymentId,amountMinor:36000,currency:"MYR"};
+  if(!claim||claim.environment!=="sandbox-qa"||Object.entries(expected).some(([k,v])=>JSON.parse(claim.stateJson)[k]!==v))throw Error("INVALID_RENEWAL_PAYMENT");
+  payments.add(e.paymentId);references.add(e.reference);expiresAt=e.expiresAt;last=e.verifiedAt;
+ }
+ const p=r.pending;
+ if(p!==null&&(!p||!/^m4-[a-f0-9]{32}$/.test(p.reference??"")||references.has(p.reference)||p.previousExpiresAt!==expiresAt||!Number.isSafeInteger(p.createdAt)||p.createdAt<last||!["reserved","bound"].includes(p.status)||(p.status==="bound"&&(!id(p.providerId)||typeof p.checkoutUrl!=="string"))))throw Error("INVALID_RENEWAL_PENDING");
+ const fresh=await db.get(C,key);if(!fresh||fresh.stateVersion!==row.stateVersion||fresh.stateJson!==row.stateJson)throw Error("RENEWAL_CHANGED");
+ return {key,row,record:r,expiresAt};
+}
