@@ -1,0 +1,68 @@
+name: I3.4 published Wix API smoke checks
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/i34-published-wix-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  read-only:
+    if: github.repository == 'Arrjack8847/bestemready-wix-backend' && github.ref == 'refs/heads/main' && vars.WIX_PHASE2_RM0_RUNNERS == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify published development endpoints without business mutations
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {appendFileSync} from 'node:fs';
+          const root='https://designerbestemread.wixstudio.com/my-site-1/_functions/';
+          const read=(p,init={})=>fetch(root+p,{...init,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});
+          const rows=[];
+          const check=async(name,fn)=>{try{await fn();rows.push([name,'PASS']);}catch(e){rows.push([name,'FAIL']);console.error(name+': '+e.message)}};
+          const expectStatus=(r,n)=>assert.equal(r.status,n,'Unexpected HTTP status');
+          const health=async path=>{
+            const r=await read(path);
+            expectStatus(r,200);
+            const j=await r.json();
+            assert.equal(j.ok,true);assert.equal(j.service,'be-stem-ready-wix');assert.equal(j.contract,'m1-v1');
+            assert.match(r.headers.get('cache-control')??'',/no-store/i);
+            return r;
+          };
+          await check('Published health contract',async()=>{
+            const r=await health('bsrHealth');
+            const rev=r.headers.get('x-bsr-source-revision');
+            console.log('Published source stamp: '+(rev&&/^[a-f0-9]{40}$/.test(rev)?rev:'unavailable (manual publication)'));
+          });
+          await check('Frontend configured health URL',()=>health('bsrHealth?siteRevision=461d46a4cea268307267f95eb3bf671845d81933&branchId=main'));
+          for(const origin of ['http://localhost:8000','http://127.0.0.1:8000']){
+            await check('Student API CORS '+origin,async()=>{
+              const r=await read('bsrStudentAuth?rc=test-site',{method:'OPTIONS',headers:{Origin:origin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'content-type,authorization,x-bsr-student-proof'}});
+              expectStatus(r,200);assert.equal(r.headers.get('access-control-allow-origin'),origin);
+              assert.match(r.headers.get('access-control-allow-methods')??'',/POST/i);
+              assert.match(r.headers.get('access-control-allow-headers')??'',/Authorization/i);
+            });
+          }
+          await check('Unapproved origin rejected',async()=>{
+            const r=await read('bsrStudentAuth?rc=test-site',{method:'OPTIONS',headers:{Origin:'https://invalid.example','Access-Control-Request-Method':'POST'}});
+            expectStatus(r,403);assert.equal(r.headers.get('access-control-allow-origin'),null);
+          });
+          await check('Uncredentialed admin denied',async()=>{
+            const r=await read('bsrAdminOverview?rc=test-site',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+            expectStatus(r,403);assert.equal((await r.json()).status,'ADMIN_ACCESS_REQUIRED');
+          });
+          await check('Existing unsigned sandbox receiver rejected',async()=>{
+            const r=await read('hitpaySandbox',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+            expectStatus(r,401);assert.equal(r.headers.get('x-j3-receiver-revision'),'j3-eight-events-v1');
+          });
+          const passed=rows.filter(([,s])=>s==='PASS').length;
+          const summary=['## Published Wix endpoint checks',...rows.map(([n,s])=>'- '+s+': '+n),'Total: '+passed+'/'+rows.length,'No credentials, records, email, checkout, or publication operations used. Manual publication does not establish exact source identity.'].join('\n');
+          console.log(summary);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary+'\n');
+          assert.equal(passed,rows.length,'Published endpoint smoke check failure');
+          NODE
