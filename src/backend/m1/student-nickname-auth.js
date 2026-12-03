@@ -47,7 +47,9 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
   // Recheck session after account lookup, so a concurrent logout cannot revive a stale read.
   const fresh=await db.get(S,digest);
   if(!sameSession(row,fresh)||fresh.expiresAt<=clock.now())return null;
-  return {row:fresh,account};
+  const confirmed=await db.get(A,row.accountId);
+  if(!validAccount(confirmed,row.accountId)||confirmed.studentId!==row.studentId||confirmed.stateVersion!==row.accountVersion||confirmed.pinHash!==account.pinHash||fresh.expiresAt<=clock.now())return null;
+  return {row:fresh,account:confirmed};
  }
  async function revoke(token){
   if(!tokenOK(token))return;

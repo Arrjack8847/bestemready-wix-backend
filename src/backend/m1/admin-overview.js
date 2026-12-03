@@ -5,7 +5,7 @@ import {businessDay} from "./booking/policy.js";
 import {n4} from "./booking/automation-state.js";
 const digest=x=>createHash("sha256").update(x,"utf8").digest("hex");
 const hex=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
-const known=["schedule:read","schedule:walk-in","schedule:attendance","schedule:excuse","finance:refund","finance:read","reports:export"];
+const known=["schedule:read","schedule:walk-in","schedule:attendance","schedule:excuse","finance:refund","finance:read","reports:export","accounts:recover"];
 const required=["schedule:read","finance:read","reports:export"];
 export function resolveOverviewStaff({enabled,roster,key}){
  if(enabled!=="1"||!hex(key)||new Set(Buffer.from(key,"hex")).size<16||typeof roster!=="string"||roster.length>16000)return null;

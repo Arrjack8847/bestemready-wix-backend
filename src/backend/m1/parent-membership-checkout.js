@@ -1,3 +1,4 @@
+import {parentPinRecovery} from "./pin-recovery.js";
 import {dispatchParentDeposit} from "./parent-deposit.js";
 import {readBookingHistory,processBookingReminders} from "./booking/booking-notices.js";
 import {dispatchWaitlist,advanceWaitlist} from "./booking/waitlist.js";
@@ -44,8 +45,9 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
   const upcoming=input?.action==="parent-booking-upcoming";
   const bookingHistory=input?.action==="parent-booking-history";
   const deposit=["parent-deposit-status","parent-deposit-create","parent-deposit-verify"].includes(input?.action);
-  const history=deposit||input?.action==="parent-membership-history"||availability||booking||upcoming||cancellation||reschedule||waitlist||bookingHistory;
-  if(history&&!booking&&!cancellation&&!reschedule&&!waitlist&&!exact(input,["action"]))return reply(400,"INVALID_INPUT");
+  const recovery=["parent-pin-recovery-status","parent-pin-recovery-reset"].includes(input?.action);
+  const history=recovery||deposit||input?.action==="parent-membership-history"||availability||booking||upcoming||cancellation||reschedule||waitlist||bookingHistory;
+  if(history&&!recovery&&!booking&&!cancellation&&!reschedule&&!waitlist&&!exact(input,["action"]))return reply(400,"INVALID_INPUT");
   const renewal=["parent-renewal-status","parent-renewal-create","parent-renewal-verify"].includes(input?.action);
   const details=input?.action==="parent-student-details";
   const enrollment=input?.action==="parent-student-enroll";
@@ -80,6 +82,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    if(m.parentId!==parentId||m.reference!==p.reference||m.paymentId!==p.paymentId||m.providerId!==p.providerId)return reply(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
    const account=await db.get("M1StudentAccounts",m.accountId);
    if(account?.studentId!==studentId||account.accountStatus!=="preview-test")return reply(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
+   if(recovery)return parentPinRecovery({input,db,crypto,clock,parentId,studentId,accountId:m.accountId,authority,studentCryptoFor});
    if(deposit)return dispatchParentDeposit({input,db,crypto,clock,parentId,studentId,accountId:m.accountId,authority,depositProviderFor,lookupFor});
    if(bookingHistory){const result=await readBookingHistory({db,clock,studentId,accountId:m.accountId,parentId});if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");return reply(200,"BOOKING_HISTORY",{history:result});}
    if(upcoming){try{await processBookingReminders({db,clock});}catch{}const bookings=await readUpcomingBookings({db,clock,studentId,accountId:m.accountId,parentId});if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");return reply(200,"UPCOMING_BOOKINGS",{bookings});}
