@@ -148,7 +148,7 @@ function createAccountService({store,crypto,resolveParentProof,observePayment,cl
    const keys=[["global",crypto.rateDigest("global","v2"),limits.global],["nickname",crypto.rateDigest("nickname",n),limits.nickname]];
    for(const [kind,key,max] of keys){const old=s.rates.find(x=>x.key===key);if(old&&now<old.startAt)return read(fail("PROVIDER_UNVERIFIED"));if(old&&now-old.startAt<limits.windowMs&&old.count>=max)return read(fail("UNAUTHENTICATED"));}
    for(const [kind,key] of keys){let old=s.rates.find(x=>x.key===key);if(!old){old={key,startAt:now,count:0};s.rates.push(old)}if(now-old.startAt>=limits.windowMs){old.startAt=now;old.count=0}old.count++}
-   const student=s.students.find(x=>x.normalizedNickname===n);return write({ok:true,student:student??null});
+   const matches=s.students.filter(x=>x.normalizedNickname===n);return write({ok:true,student:matches.length===1?matches[0]:null});
   },async()=>{const {state}=await store.read();return {ok:true,student:state.students.find(x=>x.normalizedNickname===n)??null};});
   if(!reserved.ok)return reserved;
   const student=reserved.student;let verified;try{verified=await crypto.verifyPin(student?.id??"dummy",plain,student?.pinHash??dummyCredential)}catch{return fail("PROVIDER_UNVERIFIED")}
@@ -156,7 +156,7 @@ function createAccountService({store,crypto,resolveParentProof,observePayment,cl
   if(requestMutation&&typeof deriveSessionToken!=='function')return fail('PROVIDER_UNVERIFIED');
   const token=requestMutation?deriveSessionToken(student.id,student.credentialVersion):crypto.sessionToken(),digest=crypto.sessionDigest(token);
   const receiptVersion=requestMutation?newId():undefined;
-  return tx('sign-in-session',[student.id,student.credentialVersion,n,plain],async(s,now)=>{const current=s.students.find(x=>x.id===student.id);if(!current||current.credentialVersion!==student.credentialVersion)return read(fail("UNAUTHENTICATED"));
+  return tx('sign-in-session',[student.id,student.credentialVersion,n,plain],async(s,now)=>{const matches=s.students.filter(x=>x.id===student.id);const current=matches.length===1?matches[0]:null;if(!current||current.credentialVersion!==student.credentialVersion)return read(fail("UNAUTHENTICATED"));
    if(s.sessions.some(x=>x.digest===digest)){if(!requestMutation)return read(fail('UNAUTHENTICATED'));return {...write(fail('UNAUTHENTICATED'),()=>false),receiptVersion};}
    const expiresAt=now+limits.sessionMs;if(!time(expiresAt))return read(fail("INVALID_TIME"));
    s.sessions.push({digest,studentId:current.id,credentialVersion:current.credentialVersion,expiresAt,revoked:false,...(receiptVersion?{mutationVersion:receiptVersion}:{})});return {...write({ok:true,token,expiresAt,...(receiptVersion?{version:receiptVersion}:{})}),receiptVersion};
@@ -164,9 +164,9 @@ function createAccountService({store,crypto,resolveParentProof,observePayment,cl
  }
  async function resolve(token){
   if(typeof token!=="string"||!token||token.length>256)return null;
-  try{const {state:s}=await store.read(),now=clock(),session=s.sessions.find(x=>x.digest===crypto.sessionDigest(token)&&!x.revoked&&time(now)&&now<x.expiresAt);const student=session&&s.students.find(x=>x.id===session.studentId&&x.credentialVersion===session.credentialVersion);return student?{id:student.id,role:"student",version:student.credentialVersion}:null}catch{return null}
+  try{const {state:s}=await store.read(),now=clock(),sessions=s.sessions.filter(x=>x.digest===crypto.sessionDigest(token)&&!x.revoked&&time(now)&&now<x.expiresAt),session=sessions.length===1?sessions[0]:null;const students=session?s.students.filter(x=>x.id===session.studentId&&x.credentialVersion===session.credentialVersion):[],student=students.length===1?students[0]:null;return student?{id:student.id,role:"student",version:student.credentialVersion}:null}catch{return null}
  }
- async function signOut(token){if(typeof token!=="string"||!token||token.length>256)return fail("UNAUTHENTICATED");return tx('sign-out',[token],async s=>{const a=s.sessions.find(x=>x.digest===crypto.sessionDigest(token));if(!a)return read(fail("UNAUTHENTICATED"));if(a.revoked)return read({ok:true});a.revoked=true;return write({ok:true})})}
+ async function signOut(token){if(typeof token!=="string"||!token||token.length>256)return fail("UNAUTHENTICATED");return tx('sign-out',[token],async s=>{const matches=s.sessions.filter(x=>x.digest===crypto.sessionDigest(token));if(matches.length>1)return read(fail('PROVIDER_UNVERIFIED'));const a=matches[0];if(!a)return read(fail("UNAUTHENTICATED"));if(a.revoked)return read({ok:true});a.revoked=true;return write({ok:true})})}
  async function readProfile(sessionToken){
   if(typeof sessionToken!=="string"||!sessionToken||sessionToken.length>256)return fail("UNAUTHENTICATED");
   try{

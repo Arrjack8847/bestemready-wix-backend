@@ -7,16 +7,25 @@ const hex=(v,n)=>typeof v==='string'&&v.length===n&&/^[a-f0-9]+$/.test(v);
 const exact=(v,keys)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const keys=['site','revision','origin','nonce','method','operation','requestId','requestSignature','serverNow','status','result','cookieDigest'];
 const failureStatus=Object.freeze({LIVE_AUTHORITY_NOT_ACCEPTED:503,EMAIL_QUOTA_CUTOVER_NOT_ACCEPTED:503,INVALID_INPUT:400,FORBIDDEN:403,UNAUTHENTICATED:401,RATE_LIMIT:429,POLICY_PENDING:503,PROVIDER_UNVERIFIED:503,RECONCILIATION_REQUIRED:503,CONFLICT:409});
-const cookieName='__Host-bsr-v2-parent-proof';
+const cookieName='__Host-bsr-v2-parent-proof',studentName='__Host-bsr-v2-student';
 const flags='; Path=/; Secure; HttpOnly; SameSite=Strict';
 const token=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{43}$/.test(v);
 export function parentProofCookie(value){if(!token(value))throw Error('INVALID_SESSION_COOKIE');return cookieName+'='+value+'; Max-Age=300'+flags;}
 export const clearParentProofCookie=()=>cookieName+'=; Max-Age=0'+flags;
+export function studentSessionCookie(value,age){if(!token(value)||!Number.isSafeInteger(age)||age<1||age>3600)throw Error('INVALID_SESSION_COOKIE');return studentName+'='+value+'; Max-Age='+age+flags;}
+export const clearStudentSessionCookie=()=>studentName+'=; Max-Age=0'+flags;
+function studentCookieValid(value){
+ if(typeof value!=='string')return false;
+ const m=/^__Host-bsr-v2-student=([A-Za-z0-9_-]{43}); Max-Age=([1-9]\d{0,3}); Path=\/; Secure; HttpOnly; SameSite=Strict$/.exec(value);
+ return !!m&&Number(m[2])<=3600;
+}
 const cookieHash=value=>value===null?null:createHash('sha256').update(value).digest('hex');
 function validResult(envelope,status,result,setCookie){
  if(result?.ok===false)return exact(result,['ok','code'])&&Object.hasOwn(failureStatus,result.code)&&status===failureStatus[result.code]&&setCookie===null;
  if(status!==200||!exact(result,['ok','value','version','source'])||result.ok!==true||result.source!=='native-wix'||typeof result.version!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(result.version)||result.version==='absent'||!exact(result.value,['status'])||envelope.method!=='POST')return false;
  switch(envelope.operation){
+  case 'auth/sign-in':return result.value.status==='signed-in'&&studentCookieValid(setCookie);
+  case 'auth/sign-out':return result.value.status==='signed-out'&&setCookie===clearStudentSessionCookie();
   case 'parent/otp/request':return result.value.status==='CODE_SENT'&&setCookie===null;
   case 'parent/otp/verify':return result.value.status==='VERIFIED'&&typeof setCookie==='string'&&/^__Host-bsr-v2-parent-proof=[A-Za-z0-9_-]{43}; Max-Age=300; Path=\/; Secure; HttpOnly; SameSite=Strict$/.test(setCookie);
   case 'parent/status':return ['VERIFIED','NOT_VERIFIED'].includes(result.value.status)&&setCookie===null;
