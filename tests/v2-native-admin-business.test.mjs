@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHmac} from 'crypto';
+import {createAdminSessionAuthority} from '../src/backend/v2/native-admin-authority.js';
+import {dispatchNativeAdminBusiness} from '../src/backend/v2/native-admin-business-dispatch.js';
+import {createNativeBusinessInvocation} from '../src/backend/v2/native-business-invocation.js';
+import {signNativeBusinessResponse,verifyNativeBusinessResponse} from '../src/backend/v2/native-business-response.js';
+import {createLocalCentreRuntime} from '../src/backend/v2/centre-runtime.js';
+import {createLearningService} from '../src/backend/v2/v2-learning-ledger.js';
+import * as contracts from '../src/backend/v2/contracts.js';
+import {slotFor} from '../src/backend/v2/booking-fixture.js';
+const key=Array.from({length:32},(_,i)=>i.toString(16).padStart(2,'0')).join(''),revision='a'.repeat(40),origin='http://localhost:8000',now=Date.parse('2026-11-30T10:00:00+08:00');
+const parentCrypto={sessionDigest:t=>createHmac('sha256',Buffer.from(key,'hex')).update(t).digest('hex')};
+const proof='a'.repeat(43),other='b'.repeat(43),account='1'.repeat(64),otherAccount='2'.repeat(64);
+const make=(method,operation,payload,sessionCookie,requestId='request-1')=>createNativeBusinessInvocation({key,revision,origin,method,operation,requestId,payload,sessionCookie,now});
+function fixture(){
+ let version='initial',state=Object.fromEntries('attempts students periods payments outbox rates sessions refunds audit bookings strikes commands waitlist offers attendance grants'.split(' ').map(k=>[k,[]]));
+ state.parentEmailSessions=[{sessionDigest:parentCrypto.sessionDigest(proof),accountId:account},{sessionDigest:parentCrypto.sessionDigest(other),accountId:otherAccount}].map((x,i)=>({...x,accountType:'student-email-proof-v2',createdAt:{$date:new Date(now-1000).toISOString()},expiresAt:{$date:new Date(now+299000).toISOString()},revokedAt:null,stateVersion:'proof-'+i}));
+ state.students=[{id:'student-1',displayNickname:'Synthetic'}];state.periods=[{id:'period-1',studentId:'student-1',status:'paid',startAt:now-86400000,endAtExclusive:now+86400000}];state.bookings=[{...slotFor('2026-11-30',10,'robotics'),id:'booking-1',studentId:'student-1',periodId:'period-1',status:'booked',version:1}];
+ const store={async read(){return {state:structuredClone(state),version}},async compareAndSet(expected,next,mutation,guard){if(expected!==version)return {status:'conflict'};if(guard&&!guard(structuredClone(state)))return {status:'denied'};state=structuredClone(next);version=mutation;return {status:'committed',version}}};
+ const assignments=[{accountId:account,actorId:'operator-1',version:'role-1',permissions:['centre:operate']}];
+ const admin=createAdminSessionAuthority({store,parentCrypto,shardKey:key,clock:()=>now,assignments,acceptanceExpiresAt:now+3600000});
+ const auth={resolveSnapshot:()=>null,resolvePrincipal:async()=>null};
+ const centre=createLocalCentreRuntime({scope:'isolated-local-test',store,auth,clock:()=>now,projectGrant:()=>null,resolveCentreAdminSnapshot:admin.resolveSnapshot,resolveAdminSnapshot:admin.resolveSnapshot});
+ const learning=createLearningService({authority:centre.authority,boundary:contracts.learningBoundary,isCommand:contracts.isCommand,principalScope:contracts.principalScope});
+ return {store,admin,assignments,run:(envelope,recoverOnly=false)=>dispatchNativeAdminBusiness({envelope,services:{admin,centre,learning},clock:()=>now,recoverOnly})};
+}
+test('approved OTP identity issues a separate admin session, consumes proof and revokes',async()=>{
+ const f=fixture(),e=make('POST','admin/auth/sign-in',{body:{}},'__Host-bsr-v2-parent-proof='+proof),r=await f.run(e);
+ assert.equal(r.status,200);const cookie=r.setCookie.split(';')[0],secret=cookie.split('=')[1];
+ assert.equal((await f.admin.resolve(secret)).actorId,'operator-1');
+ assert.equal((await f.run(e)).status,403);
+ assert.equal((await f.run(make('POST','admin/auth/sign-in',{body:{}},'__Host-bsr-v2-parent-proof='+other))).status,403);
+ assert.ok(!JSON.stringify((await f.store.read()).state).includes(secret));
+ const signed=signNativeBusinessResponse({key,envelope:e,status:r.status,result:r.result,setCookie:r.setCookie,now});
+ assert.equal(verifyNativeBusinessResponse({key,envelope:e,response:signed,status:r.status,setCookie:r.setCookie,now}),true);
+ const unassigned=createAdminSessionAuthority({store:f.store,parentCrypto,shardKey:key,clock:()=>now,assignments:[],acceptanceExpiresAt:now+3600000});
+ assert.equal(await unassigned.resolve(secret),null);
+ const out=await f.run(make('POST','admin/auth/sign-out',{body:{}},cookie));assert.equal(out.status,200);assert.equal(await f.admin.resolve(secret),null);
+});
+test('administrator centre action and audited receipt require role and exact command',async()=>{
+ const f=fixture(),login=await f.run(make('POST','admin/auth/sign-in',{body:{}},'__Host-bsr-v2-parent-proof='+proof)),cookie=login.setCookie.split(';')[0];
+ const page=await f.run(make('GET','admin/module/bookings',{query:{}},cookie));assert.equal(page.status,200);
+ assert.deepEqual(page.result.value.rows[0].allowedActions,['checkIn']);
+ const id='checkin-1',body={requestId:id,expectedVersion:page.result.version,input:{action:'checkIn',targetId:'booking-1',reason:'Synthetic attendance'}};
+ const e=make('POST','admin/command',{body},cookie,id),r=await f.run(e);assert.equal(r.status,200);
+ assert.equal((await f.run(e,true)).result.value.auditRef,r.result.value.auditRef);
+ const wrong=make('POST','admin/command',{body:{...body,input:{...body.input,reason:'Changed'}}},cookie,id);
+ assert.equal((await f.run(wrong,true)).status,503);
+ assert.equal((await f.run(make('GET','commands/status',{query:{operation:'admin/command',requestId:id}},cookie))).status,200);
+ assert.equal((await f.run(make('GET','admin/module/assessments',{query:{}},cookie))).status,403);
+ assert.equal((await f.run(make('GET','admin/module/bookings',{query:{}},'__Host-bsr-v2-student='+'c'.repeat(43)))).status,400);
+ assert.equal((await f.store.read()).state.attendance.length,1);
+});

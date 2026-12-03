@@ -9,7 +9,7 @@ export function createWixAdmissionStorage({transport,collection,recordId,scope,m
   if(!state||!arrays.every(k=>Array.isArray(state[k])))throw Error('INVALID_STATE');
   const unique=(rows,key)=>{const values=rows.map(r=>r[key]);if(values.some(x=>typeof x!=='string'||!x)||new Set(values).size!==values.length)throw Error('UNIQUE_CONSTRAINT')};
   for(const k of ['attempts','students','periods','payments','bookings','attendance','grants','offers','waitlist','refunds'])unique(state[k],'id');
-  unique(state.students,'normalizedNickname');unique(state.payments,'providerRef');unique(state.payments,'attemptId');unique(state.sessions,'digest');unique(state.rates,'key');unique(state.outbox,'key');unique(state.strikes,'bookingId');
+  unique(state.students,'normalizedNickname');unique(state.payments,'providerRef');unique(state.payments,'attemptId');unique(state.sessions,'digest');if(state.adminSessions!==undefined){if(!Array.isArray(state.adminSessions))throw Error('INVALID_ADMIN_SESSIONS');unique(state.adminSessions,'digest');}unique(state.rates,'key');unique(state.outbox,'key');unique(state.strikes,'bookingId');
   const json=JSON.stringify(state);if(Buffer.byteLength(json)>maxBytes)throw Error('AUTHORITY_LIMIT');return json;
  }
 

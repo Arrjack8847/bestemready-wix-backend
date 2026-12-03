@@ -4,6 +4,7 @@ import {createHash,createHmac,timingSafeEqual} from 'crypto';
 import {site,validBridgeKey} from './cloud-probe-protocol.js';
 import {verifyNativeBusinessInvocation} from './native-business-invocation.js';
 import {studentBusinessOperation,validStudentBusinessResult} from './native-student-business-schema.js';
+import {adminBusinessOperation,validAdminResult} from './native-admin-business-schema.js';
 const hex=(v,n)=>typeof v==='string'&&v.length===n&&/^[a-f0-9]+$/.test(v);
 const exact=(v,keys)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const keys=['site','revision','origin','nonce','method','operation','requestId','requestSignature','serverNow','status','result','cookieDigest'];
@@ -24,6 +25,7 @@ const cookieHash=value=>value===null?null:createHash('sha256').update(value).dig
 function validResult(envelope,status,result,setCookie,now){
  if(result?.ok===false)return exact(result,['ok','code'])&&Object.hasOwn(failureStatus,result.code)&&status===failureStatus[result.code]&&setCookie===null;
  if(status!==200||!exact(result,['ok','value','version','source'])||result.ok!==true||result.source!=='native-wix'||typeof result.version!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(result.version)||result.version==='absent' )return false;
+ if(adminBusinessOperation(envelope))return validAdminResult(envelope,result,setCookie);
  if(studentBusinessOperation(envelope.method,envelope.operation))return setCookie===null&&validStudentBusinessResult(envelope,result,now);
  if(!exact(result.value,['status'])||envelope.method!=='POST')return false;
  switch(envelope.operation){

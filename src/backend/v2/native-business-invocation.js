@@ -8,7 +8,7 @@ const fields=['revision','origin','at','nonce','method','operation','requestId',
 const hex=(value,size)=>typeof value==='string'&&value.length===size&&/^[a-f0-9]+$/.test(value);
 const exact=(value,names)=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===names.length&&names.every(name=>Object.hasOwn(value,name));
 const token=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
-const cookieValid=value=>value===null||typeof value==='string'&&value.length<=512&&/^(?:__Host-bsr-v2-student|__Host-bsr-v2-parent-proof)=[A-Za-z0-9_-]{43}$/.test(value);
+const cookieValid=value=>value===null||typeof value==='string'&&value.length<=512&&/^(?:__Host-bsr-v2-student|__Host-bsr-v2-parent-proof|__Host-bsr-v2-admin)=[A-Za-z0-9_-]{43}$/.test(value);
 function safeJson(value,depth=0){
  if(depth>12)return false;
  if(value===null||typeof value==='string'||typeof value==='boolean')return true;

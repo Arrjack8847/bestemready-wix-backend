@@ -3,6 +3,8 @@
 import {randomUUID} from 'crypto';
 import {requireQaRuntime,requireLiveAuthority} from './wix-qa-runtime.js';
 import {createNativeStudentAuthCrypto} from './student-auth-crypto.js';
+import {createNativeParentCrypto} from './secure-auth-transport.js';
+import {createAdminSessionAuthority} from './native-admin-authority.js';
 import {createSharedQaRequestStore} from './wix-shared-qa-store.js';
 import {createPreviewSessionAccess} from './preview-otp.js';
 import {createNativeParentConsentAuthority} from './parent-consent.js';
@@ -86,8 +88,8 @@ export const nativeStudentLimits=Object.freeze({global:20,nickname:3,windowMs:60
 // Student operations do not need the unrelated parent/payment/administrator
 // providers. Reuse exactly the same aggregate, account and centre/learning cores.
 // No fabricated admin, completion evidence or pending business-policy approval.
-export async function prepareNativeStudentServices({runtime,context,resolveAdmission,resolveAuthorizationWindow,getSecretValue}={}){
- const acceptance=requireLiveAuthority(runtime),{clock,profile}=requireQaRuntime(runtime);
+export async function prepareNativeStudentServices({runtime,context,resolveAdmission,resolveAuthorizationWindow,getSecretValue,includeAdmin=false}={}){
+ const acceptance=requireLiveAuthority(runtime),{clock,profile,shardKey}=requireQaRuntime(runtime);
  const store=createSharedQaRequestStore({runtime,context,resolveAdmission,storageMode:'time-fenced-qa',resolveAuthorizationWindow});
  const crypto=createNativeStudentAuthCrypto({runtime,secret:(await getSecretValue(profile.studentSecret))?.value});
  const accounts=createAccountService({store,crypto,clock,newId:randomUUID,limits:nativeStudentLimits,dummyCredential:await crypto.hashPin('dummy','000000')});
@@ -97,13 +99,14 @@ export async function prepareNativeStudentServices({runtime,context,resolveAdmis
   const {grant,membership,now}=ctx,endsAt=Math.min(grant.endsAt,membership.endAtExclusive);
   return Number.isSafeInteger(endsAt)&&endsAt>now?{status,grant:{id:grant.id,version:grant.version,startsAt:grant.startsAt,endsAt}}:{status:'expired',grant:null};
  };
+ const admin=includeAdmin?createAdminSessionAuthority({store,parentCrypto:createNativeParentCrypto({runtime,secret:(await getSecretValue(profile.parentSecret))?.value}),shardKey,clock,assignments:acceptance.policy?.admins??[],acceptanceExpiresAt:acceptance.acceptanceExpiresAt}):null;
  const policy={
   timerPolicy:acceptance.policy?.timerPolicy??'pending',
   resolveDeviceSnapshot:(_request,_state,_now,{sessionDigest})=>crypto.rateDigest('native-session-device-v1',sessionDigest),
   projectGrant,
   // Explicit unmounted capabilities, not fake authorization or fixture defaults.
-  resolveAdminSnapshot:()=>null,resolveCentreAdminSnapshot:()=>null,
+  resolveAdminSnapshot:admin?.resolveSnapshot??(()=>null),resolveCentreAdminSnapshot:admin?.resolveSnapshot??(()=>null),
   resolveVerifiedActivityEvidence:()=>null,selectWaiter:()=>null
  };
- return Object.freeze({store,accounts,...composeStudentCentre({runtime,store,accounts,crypto,clock,policy})});
+ return Object.freeze({store,accounts,admin,...composeStudentCentre({runtime,store,accounts,crypto,clock,policy})});
 }

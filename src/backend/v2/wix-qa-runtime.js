@@ -2,6 +2,7 @@ import {createHmac,timingSafeEqual} from 'crypto';
 import {nativeQaProfile,legacyQaProfile,qaKeysDistinct,namespaceAnchorId} from './wix-qa-namespace.js';
 import {verifyNativeBusinessInvocation} from './native-business-invocation.js';
 import {LOCAL_REVIEW_ORIGIN} from './cloud-probe-protocol.js';
+import {validAdminAssignments} from './native-admin-authority.js';
 // Server-only QA capability. A caller must supply an independently verified runtime attestor.
 const SITE='09d613aa-3a95-42ff-9ee3-2aa0c706c447';
 const BRANCH='integration/v2-cloud-backend';
@@ -47,7 +48,8 @@ const deny=()=>{throw Error('LIVE_AUTHORITY_NOT_ACCEPTED')};
 const exact=(v,keys)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)&&v!=='0'.repeat(64);
 const approvedKeys=['kind','site','namespace','revision','origin','scope','approvedAt','expiresAt','evidenceDigest'];
-const approvedPolicy=p=>exact(p,['timerPolicy'])&&['authorization','student-start'].includes(p.timerPolicy);
+const approvedPolicy=p=>p&&Object.getPrototypeOf(p)===Object.prototype&&Object.keys(p).every(k=>['timerPolicy','admins'].includes(k))&&(!Object.hasOwn(p,'timerPolicy')||['authorization','student-start'].includes(p.timerPolicy))&&(!Object.hasOwn(p,'admins')||validAdminAssignments(p.admins));
+const freezePolicy=p=>Object.freeze({...p,...(p?.admins?{admins:Object.freeze(p.admins.map(a=>Object.freeze({...a,permissions:Object.freeze([...a.permissions])})))}:{})});
 function approvedRecord(row,{revision,origin,now,keyBinding}){
  if(row?.schemaVersion!==1||row.namespace!==nativeQaProfile.id||row.keyBinding!==keyBinding||typeof row.stateVersion!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(row.stateVersion)||row.stateVersion==='absent'||typeof row.stateJson!=='string'||row.stateJson.length>2048)return null;
  const a=JSON.parse(row.stateJson);
@@ -77,7 +79,7 @@ export async function bindLiveBusinessAuthority({runtime,envelope,revision,origi
   if(!exact(health,['site','revision','authority'])||health.site!==SITE||health.revision!==revision||health.authority!=='LIVE_AUTHORITY_NOT_ACCEPTED')deny();
   const now=clock(),expiresAt=Math.min(approval.expiresAt,envelope.at+30000,now+30000);
   if(expiresAt<=now||!verifyNativeBusinessInvocation({key,envelope,revision,origin,now}))deny();
-  const value=Object.freeze({site:SITE,revision,origin,protectedReview:true,expiresAt,evidenceDigest:approval.evidenceDigest,requestSignature:envelope.signature,policy:Object.freeze({...approval.policy})});
+  const value=Object.freeze({site:SITE,revision,origin,protectedReview:true,expiresAt,evidenceDigest:approval.evidenceDigest,requestSignature:envelope.signature,acceptanceExpiresAt:approval.expiresAt,policy:freezePolicy(approval.policy)});
   liveAuthorities.set(runtime,{value,clock});
   return value;
  }catch{deny()}

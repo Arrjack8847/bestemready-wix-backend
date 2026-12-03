@@ -7,6 +7,7 @@ import {nativeQaProfile} from './wix-qa-namespace.js';
 import {createWixRestTransport} from './wix-rest-transport.js';
 import {verifyNativeBusinessInvocation} from './native-business-invocation.js';
 import {studentDomainCommand,studentBusinessOperation} from './native-student-business-schema.js';
+import {adminDomainCommand,adminBusinessOperation} from './native-admin-business-schema.js';
 const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&v!=='absent';
 function canonical(v){
@@ -85,7 +86,7 @@ export function createNativeInvocationLedger({runtime,key,revision,origin}={}){
    const nonce=await claim(mac('native-invocation-nonce-v1',[envelope.nonce]),'native-invocation-nonce-v1',mac('native-invocation-nonce-binding-v1',[identity,envelope.signature]),deadline);
    if(nonce!=='created')return {status:'replay'};
    // Authenticated reads consume only their nonce; polling is not a domain effect.
-   if(envelope.method==='GET'&&studentBusinessOperation(envelope.method,envelope.operation))return {status:'reserved',deadline};
+   if(envelope.method==='GET'&&(studentBusinessOperation(envelope.method,envelope.operation)||adminBusinessOperation(envelope)))return {status:'reserved',deadline};
    // Do not include release revision in the command key: a retry after a release
    // must not cause a previously reserved operation to execute again.
    const commandId=mac('native-command-id-v1',[identity,envelope.method,envelope.operation,envelope.requestId]);
@@ -93,7 +94,7 @@ export function createNativeInvocationLedger({runtime,key,revision,origin}={}){
    if(command==='conflict')return {status:'conflict'};
    if(clock()>=deadline)return {status:'reconciliation-required'};
    if(command==='existing'){
-    if(envelope.method==='POST'&&studentDomainCommand(envelope.operation))return {status:'domain-recovery',deadline};
+    if(envelope.method==='POST'&&(studentDomainCommand(envelope.operation)||adminDomainCommand(envelope.operation)))return {status:'domain-recovery',deadline};
     if(envelope.method!=='POST'||envelope.operation!=='parent/otp/request')return {status:'reconciliation-required'};
     const {collection,recordId,t}=outcomeTransport(commandId);
     const row=await t.readStrong({collection,recordId,deadline});
