@@ -1,3 +1,4 @@
+import {readLevelProgress} from "./level-progression.js";
 import {studentLearning} from "./learning-session.js";
 import {checkinContext} from "./admin-checkins.js";
 import {readBookingHistory} from "./booking/booking-notices.js";
@@ -91,6 +92,10 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
     if(!["visit","finish"].includes(input.event?.kind))return reply(400,"INVALID_INPUT");
     const result=await saveLearningActivity({db,resolveStudent:resolveActive,course:input.course,event:input.event,clock:clock.now,newVersion:crypto.newVersion});
     return refusal??{http:result.ok?200:result.status==="INVALID_INPUT"?400:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="PROGRESS_CONFLICT"?409:503,body:result};
+   }
+   if(input?.action==="nickname-level-progress"){
+    if(!exact(input,["action"]))return reply(400,"INVALID_INPUT");
+    const result=await readLevelProgress({db,resolveStudent});return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:503,body:result};
    }
    if(input?.action==="nickname-progress-read"&&exact(input,["action"])){
     // The nickname session, not a caller-supplied student ID or legacy family record, owns this read.
