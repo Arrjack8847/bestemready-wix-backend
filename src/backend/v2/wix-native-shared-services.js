@@ -16,14 +16,12 @@ import {verifiedPaymentEvent} from './payment-inbox.js';
 const validToken=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{43}$/.test(x);
 const required=(obj,names)=>{for(const name of names)if(typeof obj?.[name]!=='function')throw Error('NATIVE_POLICY_REQUIRED:'+name)};
 function cookie(request){const rows=(request?.headers?.get('cookie')??'').split(';').map(x=>x.trim()).filter(x=>x.startsWith('__Host-bsr-v2-student='));const v=rows.length===1?rows[0].slice('__Host-bsr-v2-student='.length):'';return validToken(v)?v:null;}
-export async function prepareNativeSharedServices({runtime,context,resolveAdmission,providers,policy,storageMode,getSecretValue}={}){
+// Shared parent-session composition used by both the complete service root and
+// the native OTP/session boundary. This is the same request-bound store and namespace.
+export function prepareNativeSharedParentSessions({runtime,context,resolveAdmission,providers,policy={},storageMode}={}){
  const {clock,profile}=requireQaRuntime(runtime);
  storageMode??=profile.id==='legacy-fixture'?'paged-qa':'time-fenced-qa';
- required(policy,['selectApprovedConsent','resolvePeriod','resolveAdmin','initializeAcademic','resolveRecoverySnapshot','resolveDeviceSnapshot','resolveAdminSnapshot','resolveCentreAdminSnapshot','projectGrant','resolveVerifiedActivityEvidence','selectWaiter']);
- if(profile.id==='legacy-fixture')required(policy,['observePayment']);
- else if(typeof getSecretValue!=='function')throw Error('NATIVE_PROVIDER_SECRET_RESOLVER_REQUIRED');
- if(!['authorization','student-start'].includes(policy.timerPolicy))throw Error('NATIVE_POLICY_REQUIRED:timerPolicy');
- required(providers?.parentCrypto,['sessionDigest']);required(providers?.studentCrypto,['hashPin','verifyPin','sessionDigest','sessionToken','rateDigest']);
+ required(providers?.parentCrypto,['sessionDigest']);
  const store=createSharedQaRequestStore({runtime,context,resolveAdmission,storageMode,resolveAuthorizationWindow:storageMode==='time-fenced-qa'?policy.resolveAuthorizationWindow:undefined});
  const consent=createNativeParentConsentAuthority({runtime,store,clock,crypto:providers.parentCrypto,selectApprovedConsent:policy.selectApprovedConsent});
  // Request and verification share the same persisted consent/session authority.
@@ -32,6 +30,17 @@ export async function prepareNativeSharedServices({runtime,context,resolveAdmiss
   return providers.otpFor(request,email,action,consent.otpStore);
  };
  const sessionAccess=profile.id==='legacy-fixture'?undefined:createPreviewSessionAccess({store:consent.otpStore,crypto:providers.parentCrypto,clock:{now:clock},accountType:'student-email-proof-v2'});
+ return Object.freeze({store,consent,resolveOtp,sessionAccess});
+}
+export async function prepareNativeSharedServices({runtime,context,resolveAdmission,providers,policy,storageMode,getSecretValue}={}){
+ const {clock,profile}=requireQaRuntime(runtime);
+ storageMode??=profile.id==='legacy-fixture'?'paged-qa':'time-fenced-qa';
+ required(policy,['selectApprovedConsent','resolvePeriod','resolveAdmin','initializeAcademic','resolveRecoverySnapshot','resolveDeviceSnapshot','resolveAdminSnapshot','resolveCentreAdminSnapshot','projectGrant','resolveVerifiedActivityEvidence','selectWaiter']);
+ if(profile.id==='legacy-fixture')required(policy,['observePayment']);
+ else if(typeof getSecretValue!=='function')throw Error('NATIVE_PROVIDER_SECRET_RESOLVER_REQUIRED');
+ if(!['authorization','student-start'].includes(policy.timerPolicy))throw Error('NATIVE_POLICY_REQUIRED:timerPolicy');
+ required(providers?.parentCrypto,['sessionDigest']);required(providers?.studentCrypto,['hashPin','verifyPin','sessionDigest','sessionToken','rateDigest']);
+ const {store,consent,resolveOtp,sessionAccess}=prepareNativeSharedParentSessions({runtime,context,resolveAdmission,providers,policy,storageMode});
  const crypto=providers.studentCrypto,dummyCredential=await crypto.hashPin('dummy','000000');
  // A global claim is obtained only after freshly resolving the parent proof against the same authority.
  const claims=createPhase2NicknameClaims({runtime,resolveRegistration:async input=>{
