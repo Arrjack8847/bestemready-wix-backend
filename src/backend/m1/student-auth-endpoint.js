@@ -8,6 +8,8 @@ import {createAuthCrypto,createPortalOtpMailer,validPreviewEmail} from './parent
 import {createStudentAuthCrypto} from './student-auth/crypto.js';
 import {createStudentContext} from './student-auth/session-context.js';
 import {reserveIntegratedEmail} from './parent-auth/preview-email-budget.js';
+import {registerStudent} from './student-registration.js';
+import {createStudentRateLimit} from './student-auth/rate-limit.js';
 import {dispatchStudentAuth} from './student-auth-core.js';
 const getSecretValue=elevate(secrets.getSecretValue);
 const origins=new Set(['http://localhost:8000','http://127.0.0.1:8000','http://localhost:5173','http://127.0.0.1:5173','https://turbo-acorn-4jv4xq747rpgc7xqj-8000.app.github.dev']);
@@ -29,6 +31,14 @@ export async function studentAuthPost(req){
  if(authorization&&!/^Bearer [A-Za-z0-9_-]{43}$/.test(authorization))return bad(401,'SIGN_IN_REFUSED');
  try{
   if(await secret('M1_STUDENT_AUTH_ENABLED')!=='1')return bad(503,'CONFIGURATION_REQUIRED');
+  if(input?.action==='register'){
+   // S1 does not require Resend or a parent proof. Only the deployed QA candidate is intended for use.
+   if(req.query?.rc!=='test-site')return bad(403,'SIGN_IN_REFUSED');
+   const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',WIX_DEV_DATA_API_KEY:await secret('DEV_DATA_API_KEY'),STUDENT_AUTH_SECRET:await secret('STUDENT_AUTH_SECRET')};
+   const db=createWixStore(env,request),crypto=createStudentAuthCrypto(env),clock={now:()=>Date.now()};
+   const result=await registerStudent({input,db,crypto,clock,rate:createStudentRateLimit({db,crypto,clock})});
+   return reply(origin,result.http,result.body);
+  }
   const names=['WIX_DEV_DATA_API_KEY','PARENT_AUTH_SECRET','STUDENT_AUTH_SECRET','RESEND_API_KEY','PARENT_PREVIEW_VERIFIED_SENDER'];
   // Reuse the actual Wix vault names; preserve independent identity keys.
   const vaultNames={WIX_DEV_DATA_API_KEY:'DEV_DATA_API_KEY',RESEND_API_KEY:'BESTEMREADY_WixV2'};

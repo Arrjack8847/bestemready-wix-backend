@@ -3,10 +3,11 @@
 // Conditional update semantics were checked with a temporary Wix QA record.
 const SITE="09d613aa-3a95-42ff-9ee3-2aa0c706c447";
 const ROOT="https://www.wixapis.com/wix-data/v2/items";
-const allowed=new Set(["AuthenticationChallenges","Parents","AuthSessions","PrivacyConsents","Children","StudentAuthCredentials","StudentAuthSessions","StudentAuthRateLimits","StudentRegistrationRequests","SandboxBillingState","M1StudentProgress"]);
+const allowed=new Set(["AuthenticationChallenges","Parents","AuthSessions","PrivacyConsents","Children","StudentAuthCredentials","StudentAuthSessions","StudentAuthRateLimits","StudentRegistrationRequests","SandboxBillingState","M1StudentProgress","M1StudentAccounts"]);
 export function createWixStore(env,request=fetch){
   if(env.VERCEL_ENV==="production"||env.VERCEL_TARGET_ENV==="production"||env.WIX_DEV_SITE_ID!==SITE||!env.WIX_DEV_DATA_API_KEY?.trim())throw Error("DEV_DATABASE_NOT_CONFIGURED");
   const validate=(collection,id)=>{
+    if(collection==="M1StudentAccounts"&&!/^s1-[a-f0-9]{64}$/.test(id))throw Error("INVALID_ACCOUNT_ID");
     if(collection==="M1StudentProgress"&&!/^m1-qa-j2-[a-f0-9]{64}-(robot|drone)$/.test(id))throw Error("INVALID_PROGRESS_ID");
     if(!allowed.has(collection)||typeof id!=="string"||!/^[a-zA-Z0-9_-]{1,128}$/.test(id))throw Error("INVALID_RECORD_ID");
   };
