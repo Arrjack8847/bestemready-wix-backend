@@ -37,6 +37,7 @@ jobs:
     timeout-minutes: 12
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -149,11 +150,59 @@ jobs:
             previous=health.headers.get('x-bsr-source-revision');
             if(previous!==null)assert.match(previous,/^[a-f0-9]{40}$/);
           }
-          const [intents,verified,oldIntents,oldVerified]=await Promise.all([tags('wix-i3-main-release-intent-'),tags('wix-i3-main-release-verified-'),tags('wix-v2-release-intent-'),tags('wix-v2-release-verified-')]);
-          for(const [k,v] of oldIntents)assert.equal(oldVerified.get(k.replace('-intent-','-verified-')),v,'Unresolved prior V2 release');
+          const [intents,verified,oldIntents,oldVerified,oldAborted]=await Promise.all([tags('wix-i3-main-release-intent-'),tags('wix-i3-main-release-verified-'),tags('wix-v2-release-intent-'),tags('wix-v2-release-verified-'),tags('wix-v2-release-aborted-')]);
           for(const [k,v] of intents)assert.equal(verified.get(k.replace('-intent-','-verified-')),v,'Unresolved main release; reconcile without retry');
           if(previous!==null)assert.equal(verified.get('wix-i3-main-release-verified-'+previous),previous,'Unknown deployed revision');
           else assert.equal(verified.size,0,'Previously verified release not visible');
+          // B1.4: reconcile only the independently reviewed permission-denied incident.
+          // Run 47050015785, job 144059298165: publish was explicitly denied;
+          // the verification step was skipped. Never mark this revision published.
+          const denied='eb0103ad8c822027a60dd4e9651c697a17213863';
+          const abortedRef='wix-v2-release-aborted-'+denied;
+          for(const [k,v] of oldAborted){
+            assert.equal(k,abortedRef,'Unknown aborted V2 release');
+            assert.equal(v,denied,'Aborted revision mismatch');
+            assert.equal(oldIntents.get('wix-v2-release-intent-'+denied),denied,'Missing original release intent');
+            assert.ok(!oldVerified.has('wix-v2-release-verified-'+denied),'Conflicting V2 release outcome');
+          }
+          let reconcile=false;
+          for(const [k,v] of oldIntents){
+            const revision=k.slice('wix-v2-release-intent-'.length);
+            assert.equal(v,revision,'Invalid V2 release intent');
+            if(oldVerified.get(k.replace('-intent-','-verified-'))===v)continue;
+            assert.equal(v,denied,'Unresolved prior V2 release');
+            assert.ok(!oldVerified.has(k.replace('-intent-','-verified-')),'Conflicting V2 verification');
+            if(oldAborted.get(abortedRef)===denied)continue;
+            const run=await get('/actions/runs/47050015785');
+            assert.equal(run.head_sha,denied);
+            assert.equal(run.name,'V2 Wix cloud compilation and preview');
+            assert.equal(run.status,'completed');
+            assert.equal(run.conclusion,'failure');
+            const jobs=await get('/actions/runs/47050015785/jobs?per_page=100');
+            const job=jobs.jobs.find(j=>j.id===144059298165);
+            assert.equal(job?.name,'compile-preview');
+            assert.equal(job?.conclusion,'failure');
+            const step=(name,result)=>assert.equal(job.steps.find(x=>x.name===name)?.conclusion,result,name);
+            step('Verify existing dev receiver and reserve unique release','success');
+            step('Publish only isolated Wix development source','failure');
+            step('Verify published revision and preserve old receiver','skipped');
+            step('Record release boundary','skipped');
+            // Recheck absence and preserved receiver just before recording the abort.
+            assert.equal((await read('v2CloudHealth')).status,404,'V2 endpoint visible; manual reconciliation required');
+            const preserved=await read('hitpaySandbox',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+            assert.equal(preserved.status,401);
+            assert.equal(preserved.headers.get('x-j3-receiver-revision'),'j3-eight-events-v1');
+            assert.equal((await get('/git/ref/heads/main')).object.sha,sha,'Superseded reconciliation');
+            reconcile=true;
+          }
+          if(reconcile){
+            const created=await request('/git/refs',{method:'POST',body:JSON.stringify({ref:'refs/tags/'+abortedRef,sha:denied})});
+            assert.equal(created.status,201,'Aborted release record unconfirmed; retain intent');
+            assert.equal((await get('/git/ref/tags/'+abortedRef)).object.sha,denied);
+            appendFileSync(process.env.GITHUB_OUTPUT,'ready=false\n');
+            console.log('B1.4: prior V2 permission-denied release recorded as aborted, not verified. No publication in this run.');
+            process.exit(0);
+          }
           console.log('Read-only health and legacy receiver checks passed.');
           if(process.env.RELEASE_ENABLED!=='1'){
             appendFileSync(process.env.GITHUB_OUTPUT,'ready=false\n');
