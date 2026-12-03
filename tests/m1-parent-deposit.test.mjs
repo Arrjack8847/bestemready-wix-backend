@@ -44,3 +44,23 @@ test("B8.1 interrupted deposit recovers original checkout and settles once, with
  const final=JSON.parse(row.stateJson);
  assert.equal(final.deposits.length,1);assert.equal(final.deposits[0].status,"settled");assert.equal(final.n4.ledger.filter(x=>x.kind==="paid").length,1);assert.equal(posts,0);
 });
+
+test("B8.2 terminal deposit closure preserves unpaid evidence without adding a ledger credit",async()=>{
+ const {dispatchParentDeposit}=await import("../src/backend/m1/parent-deposit.js");
+ const {businessDay}=await import("../src/backend/m1/booking/policy.js");
+ const now=1800000000000,clock={now:()=>now},studentId="qa-j2-"+"a".repeat(64),parentId="qa-j2-"+"b".repeat(64),reference="deposit-12345678-1234-1234-1234-123456789abc",providerId="deposit-existing",merchant="merchant-1",checkoutUrl="https://securecheckout.sandbox.hit-pay.com/payment-request/test";
+ for(const kind of ["dispatching","pending"]){
+  const original={id:reference,childId:studentId,parentId,month:businessDay(now).slice(0,7),requestKey:"a".repeat(64),createdAt:now-100,status:kind,amountMinor:5000,currency:"MYR",providerId:kind==="pending"?providerId:null,paymentId:null,eventKey:null,paidAt:null,...(kind==="pending"?{checkoutUrl}:{})};
+  let row={environment:"private-preview",stateVersion:"v1",stateJson:JSON.stringify({scope:"combined-scheduling-preview-v1",bookings:[],commands:[],deposits:[original]})},payments=[{id:"uncertain",status:"pending"}],posts=0;
+  const db={get:async(c,k)=>c==="NizarSchedulingPreview"&&k==="combined-scheduling-preview-v1"?structuredClone(row):null,replaceIfVersion:async(c,k,v,next)=>{if(row.stateVersion!==v)return false;row=structuredClone(next);return true;}};
+  const lookupFor=async()=>async()=>({merchant,provider:{id:providerId,business_id:merchant,reference_number:reference,amount:"50.00",currency:"MYR",status:"expired",payments}});
+  const args={db,clock,parentId,studentId,accountId:"fixture",authority:async()=>parentId,recoverySearchFor:async()=>async()=>providerId,lookupFor,depositProviderFor:async()=>async()=>{posts++;throw Error("no POST");}};
+  const call=()=>dispatchParentDeposit({...args,input:{action:"parent-deposit-verify"}});
+  assert.equal((await call()).body.ok,false);assert.equal(row.stateVersion,"v1");
+  payments=[];
+  assert.equal((await call()).body.ok,true);
+  assert.equal((await call()).body.ok,true);
+  const final=JSON.parse(row.stateJson);
+  assert.equal(final.deposits.length,0);assert.equal(final.closedDeposits.length,1);assert.equal(final.closedDeposits[0].terminalProof.providerId,providerId);assert.equal(final.closedDeposits[0].paymentId,null);assert.equal(final.n4?.ledger?.length??0,0);assert.equal(posts,0);
+ }
+});
