@@ -40,7 +40,7 @@ export function createSandboxMembershipRequest({apiKey,request}){
 export function createSandboxCheckoutSearch({apiKey,request}){
  if(typeof apiKey!=="string"||!apiKey.trim())throw Error("SANDBOX_CONFIG_REQUIRED");
  return async reference=>{
-  if(!/^(p5|m4)-[a-f0-9]{32}$/.test(reference))throw Error("INVALID_REFERENCE");
+  if(!/^(?:(?:p5|m4)-[a-f0-9]{32}|deposit-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.test(reference))throw Error("INVALID_REFERENCE");
   const query=new URLSearchParams({search:reference,per_page:"100",current_page:"1"});
   const r=await request("https://api.sandbox.hit-pay.com/v1/payment-requests?"+query.toString(),{method:"GET",headers:{"X-BUSINESS-API-KEY":apiKey,"X-Requested-With":"XMLHttpRequest","Accept":"application/json","Content-Type":"application/x-www-form-urlencoded"},redirect:"error"});
   if(!r.ok)throw Error("SEARCH_UNCONFIRMED");
@@ -103,7 +103,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    const account=await db.get("M1StudentAccounts",m.accountId);
    if(account?.studentId!==studentId||account.accountStatus!=="preview-test")return reply(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
    if(recovery)return parentPinRecovery({input,db,crypto,clock,parentId,studentId,accountId:m.accountId,authority,studentCryptoFor});
-   if(deposit)return dispatchParentDeposit({input,db,crypto,clock,parentId,studentId,accountId:m.accountId,authority,depositProviderFor,lookupFor});
+   if(deposit)return dispatchParentDeposit({input,db,crypto,clock,parentId,studentId,accountId:m.accountId,authority,depositProviderFor,lookupFor,recoverySearchFor});
    if(bookingHistory){const result=await readBookingHistory({db,clock,studentId,accountId:m.accountId,parentId});if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");return reply(200,"BOOKING_HISTORY",{history:result});}
    if(upcoming){try{await processBookingReminders({db,clock});}catch{}const bookings=await readUpcomingBookings({db,clock,studentId,accountId:m.accountId,parentId});if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");return reply(200,"UPCOMING_BOOKINGS",{bookings});}
    if(waitlist)return await dispatchWaitlist({input,db,crypto,clock,parentId,studentId,accountId:m.accountId,authority});
