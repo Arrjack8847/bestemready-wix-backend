@@ -1,4 +1,5 @@
 // S2 independent QA sessions. Reuses S1 account authority and existing student crypto.
+import {readBookingAvailability} from "./booking-availability.js";
 import {readInitialMembership,readMembershipHistory} from "./membership-status.js";
 import {createQuizService} from "./student-quiz.js";
 import {ensureStudentProgress} from "./student-progress.js";
@@ -84,6 +85,13 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
     const resolveProfile=async id=>{const found=await readSession(token);return found?.account.studentId===id?{id,name:found.account.nickname}:null;};
     const result=await readStudentProgress({db,resolveStudent,resolveProfile});
     return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:503,body:result};
+   }
+   if(input?.action==="nickname-booking-availability"){
+    if(!exact(input,["action"]))return reply(400,"INVALID_INPUT");
+    const found=await readSession(token);if(!found)return reply(401,"STUDENT_AUTH_REQUIRED");
+    const availability=await readBookingAvailability({db,crypto:await membershipCryptoFor(),clock,studentId:found.account.studentId,accountId:found.row.accountId});
+    const fresh=await readSession(token);if(!fresh||fresh.account.studentId!==found.account.studentId||fresh.row.accountId!==found.row.accountId)return reply(401,"STUDENT_AUTH_REQUIRED");
+    return reply(200,"BOOKING_AVAILABILITY",{availability});
    }
    if(["nickname-membership-status","nickname-membership-history"].includes(input?.action)){
     if(!exact(input,["action"]))return reply(400,"INVALID_INPUT");

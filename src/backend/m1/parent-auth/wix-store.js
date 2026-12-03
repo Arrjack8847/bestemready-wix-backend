@@ -3,10 +3,11 @@
 // Conditional update semantics were checked with a temporary Wix QA record.
 const SITE="09d613aa-3a95-42ff-9ee3-2aa0c706c447";
 const ROOT="https://www.wixapis.com/wix-data/v2/items";
-const allowed=new Set(["AuthenticationChallenges","Parents","AuthSessions","PrivacyConsents","Children","StudentAuthCredentials","StudentAuthSessions","StudentAuthRateLimits","StudentRegistrationRequests","SandboxBillingState","M1StudentProgress","M1StudentAccounts","M1StudentSessions","M1QuizAttempts"]);
+const allowed=new Set(["AuthenticationChallenges","Parents","AuthSessions","PrivacyConsents","Children","StudentAuthCredentials","StudentAuthSessions","StudentAuthRateLimits","StudentRegistrationRequests","SandboxBillingState","M1StudentProgress","M1StudentAccounts","M1StudentSessions","M1QuizAttempts","NizarSchedulingPreview"]);
 export function createWixStore(env,request=fetch){
   if(env.VERCEL_ENV==="production"||env.VERCEL_TARGET_ENV==="production"||env.WIX_DEV_SITE_ID!==SITE||!env.WIX_DEV_DATA_API_KEY?.trim())throw Error("DEV_DATABASE_NOT_CONFIGURED");
   const validate=(collection,id)=>{
+    if(collection==="NizarSchedulingPreview"&&id!=="combined-scheduling-preview-v1")throw Error("INVALID_SCHEDULE_ID");
     if(collection==="M1QuizAttempts"&&!/^s8-[a-f0-9]{64}$/.test(id))throw Error("INVALID_QUIZ_ATTEMPT_ID");
     if(collection==="M1StudentSessions"&&!/^[a-f0-9]{64}$/.test(id))throw Error("INVALID_SESSION_ID");
     if(collection==="M1StudentAccounts"&&!/^s1-[a-f0-9]{64}$/.test(id))throw Error("INVALID_ACCOUNT_ID");
@@ -31,6 +32,7 @@ export function createWixStore(env,request=fetch){
     return validateResponse(r,collection,id);
   }
   async function insert(collection,id,data){
+    if(collection==="NizarSchedulingPreview")throw Error("SCHEDULE_READ_ONLY");
     validate(collection,id);
     const r=await call(ROOT,"POST",{dataCollectionId:collection,dataItem:{id,data}});
     if(!r.ok){if(r.status===409)return false;throw Error("WIX_INSERT_UNCONFIRMED");}
@@ -38,6 +40,7 @@ export function createWixStore(env,request=fetch){
     return true;
   }
   async function replaceIfVersion(collection,id,expectedVersion,data){
+    if(collection==="NizarSchedulingPreview")throw Error("SCHEDULE_READ_ONLY");
     validate(collection,id);
     if(typeof expectedVersion!=="string"||!expectedVersion||typeof data.stateVersion!=="string"||data.stateVersion===expectedVersion)throw Error("INVALID_VERSION");
     const r=await call(ROOT+"/"+encodeURIComponent(id),"PUT",{dataCollectionId:collection,dataItem:{data},condition:{filter:{stateVersion:{$eq:expectedVersion}}}});

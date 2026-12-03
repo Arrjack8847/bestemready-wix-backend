@@ -1,3 +1,4 @@
+import {readBookingAvailability} from "./booking-availability.js";
 import {readMembershipHistory} from "./membership-status.js";
 // P5-P6 initial enrollment only; no student membership activation or recurring mandate.
 import {dispatchMembershipRenewal} from "./membership-renewal.js";
@@ -28,7 +29,8 @@ export function createSandboxMembershipRequest({apiKey,request}){
 }
 export async function dispatchParentCheckout({input,token="",db,crypto,clock,providerFor,lookupFor,studentCryptoFor}){
  try{
-  const history=input?.action==="parent-membership-history";
+  const availability=input?.action==="parent-booking-availability";
+  const history=input?.action==="parent-membership-history"||availability;
   if(history&&!exact(input,["action"]))return reply(400,"INVALID_INPUT");
   const renewal=["parent-renewal-status","parent-renewal-create","parent-renewal-verify"].includes(input?.action);
   const details=input?.action==="parent-student-details";
@@ -64,6 +66,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    if(m.parentId!==parentId||m.reference!==p.reference||m.paymentId!==p.paymentId||m.providerId!==p.providerId)return reply(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
    const account=await db.get("M1StudentAccounts",m.accountId);
    if(account?.studentId!==studentId||account.accountStatus!=="preview-test")return reply(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
+   if(availability){const result=await readBookingAvailability({db,crypto,clock,studentId,accountId:m.accountId});if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");return reply(200,"BOOKING_AVAILABILITY",{availability:result});}
    const result=await readMembershipHistory({db,crypto,clock,studentId,accountId:m.accountId});
    if(result.membership.status==="not_enrolled")return reply(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
    if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
