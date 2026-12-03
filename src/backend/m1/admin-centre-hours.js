@@ -1,3 +1,4 @@
+import {instructorConflict} from "./booking/instructors.js";
 import {randomUUID} from "node:crypto";
 import {POLICY} from "./booking/policy.js";
 import {createSchedulingRepository} from "./booking/repository.js";
@@ -20,6 +21,7 @@ export async function adminCentreHours({input,db,clock,resolveStaff}){
    if(JSON.stringify(centreWeek(s))===JSON.stringify(input.week))return {ok:true,status:"CENTRE_HOURS",hours:view(s,b,now)};
    if(conflictsWithHours(s,input.week,now))return fail("HOURS_CONFLICT");
    const next={...s,centreHours:{revision:randomUUID(),week:input.week.map(x=>[...x]),updatedAt:now,staffId:b.staffId}};
+   if(instructorConflict(next,now))return fail("HOURS_CONFLICT");
    const result=await repo.compareAndSet(snap.version,next);if(result.status==="conflict")continue;if(result.status!=="committed")return fail("HOURS_UNCONFIRMED");
    const c=await resolveStaff();if(!same(a,c)||!canEdit(c))return fail("ADMIN_ACCESS_REQUIRED");
    return {ok:true,status:"CENTRE_HOURS",hours:view(next,c,clock.now())};
