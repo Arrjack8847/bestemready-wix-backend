@@ -1,3 +1,4 @@
+import {withManualAction,manualActions} from "./manual-actions.js";
 import {withinCentreHours} from "./centre-hours.js";
 import {withBookingNotice} from "./booking-notices.js";
 // B6: cancel the original and create its replacement in ONE canonical CAS.
@@ -13,7 +14,7 @@ const exact=(x,keys)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).
 const reply=(http,status,extra={})=>({http,body:{ok:http===200,status,...extra}});
 const ref=x=>typeof x==="string"?x:x?._id??x?.id;
 const projection=b=>({bookingId:b.bookingId,day:b.day,startAt:b.startAt,endAt:b.endAt,activity:b.activity,bookingStatus:b.bookingStatus});
-export async function rescheduleParentBooking({input,db,crypto,clock,parentId,studentId,accountId,authority}){
+export async function rescheduleParentBooking({input,db,crypto,clock,parentId,studentId,accountId,authority,staffAudit}){
  if(!exact(input,["action","bookingId","revision","day","hour","requestId"])||input.action!=="parent-booking-reschedule"||![input.bookingId,input.revision,input.requestId].every(id))return reply(400,"INVALID_INPUT");
  let target;try{target=slot(input.day,input.hour,"robotics");}catch{return reply(400,"INVALID_SLOT");}
  const repo=createSchedulingRepository({db,clock:clock.now}),key=hash([parentId,input.requestId]),fingerprint=hash(["reschedule",studentId,input.bookingId,input.revision,input.day,input.hour,"robotics"]);
@@ -25,7 +26,7 @@ export async function rescheduleParentBooking({input,db,crypto,clock,parentId,st
  }
  async function replay(s){
   const cmd=s.commands?.find(c=>c.key===key);if(!cmd)return null;
-  if(cmd.fingerprint!==fingerprint)return reply(409,"REQUEST_ID_CONFLICT");
+  if(cmd.fingerprint!==fingerprint||staffAudit&&!manualActions(s).some(a=>a.key===key&&a.staffId===staffAudit.staffId&&a.reason===staffAudit.reason))return reply(409,"REQUEST_ID_CONFLICT");
   const old=s.bookings.find(b=>b.bookingId===input.bookingId&&owned(b)),b=s.bookings.find(b=>b.bookingId===cmd.bookingId&&owned(b));
   if(!old||old.bookingStatus!=="cancelled"||!b||b.bookingId===old.bookingId||b.startAt!==target.startAt||b.endAt!==target.endAt||!await owns())return reply(409,"COMMIT_UNCONFIRMED");
   return reply(200,"ALREADY_COMMITTED",{booking:projection(b)});
@@ -50,7 +51,7 @@ export async function rescheduleParentBooking({input,db,crypto,clock,parentId,st
    const proposed={...s,bookings:s.bookings.map(b=>b.bookingId===old.bookingId?cancelled:b)};
    const conflict=bookingConflict(proposed,target,studentId,at);if(conflict)return reply(409,conflict);
    const b={...target,bookingId:randomUUID(),childId:studentId,parentId,revision:randomUUID(),bookingStatus:"booked",createdAt:at,updatedAt:at};
-   const result=await repo.compareAndSet(snap.version,withBookingNotice({...proposed,bookings:[...proposed.bookings,b],commands:[...(s.commands??[]),{key,fingerprint,bookingId:b.bookingId,at}]},"booking-rescheduled",b,at));
+   const result=await repo.compareAndSet(snap.version,withBookingNotice(withManualAction({...proposed,bookings:[...proposed.bookings,b],commands:[...(s.commands??[]),{key,fingerprint,bookingId:b.bookingId,at}]},staffAudit,key,b,old.bookingId),"booking-rescheduled",b,at));
    if(result.status==="conflict")continue;
    return await replay((await repo.read()).state)??reply(409,"COMMIT_UNCONFIRMED");
   }

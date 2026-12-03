@@ -1,3 +1,4 @@
+import {withManualAction,manualActions} from "./manual-actions.js";
 import {withinCentreHours} from "./centre-hours.js";
 import {withBookingNotice} from "./booking-notices.js";
 // B2: same canonical aggregate, one CAS for booking and replay receipt. No new payment.
@@ -12,7 +13,7 @@ const exact=(x,keys)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).
 const reply=(http,status,extra={})=>({http,body:{ok:http===200,status,...extra}});
 const ref=x=>typeof x==="string"?x:x?._id??x?.id;
 const projection=b=>({bookingId:b.bookingId,day:b.day,startAt:b.startAt,endAt:b.endAt,activity:b.activity,bookingStatus:b.bookingStatus});
-export async function createParentBooking({input,db,crypto,clock,parentId,studentId,accountId,authority}){
+export async function createParentBooking({input,db,crypto,clock,parentId,studentId,accountId,authority,staffAudit}){
  if(!exact(input,["action","day","hour","requestId"])||input.action!=="parent-booking-create"||typeof input.requestId!=="string"||! /^[a-zA-Z0-9_-]{16,128}$/.test(input.requestId))return reply(400,"INVALID_INPUT");
  let target;try{target=slot(input.day,input.hour,"robotics");}catch{return reply(400,"INVALID_SLOT");}
  const repo=createSchedulingRepository({db,clock:clock.now});
@@ -25,7 +26,7 @@ export async function createParentBooking({input,db,crypto,clock,parentId,studen
  async function replay(state){
   const r=state.commands?.find(c=>c.key===key);
   if(!r)return null;
-  if(r.fingerprint!==fingerprint)return reply(409,"REQUEST_ID_CONFLICT");
+  if(r.fingerprint!==fingerprint||staffAudit&&!manualActions(state).some(a=>a.key===key&&a.staffId===staffAudit.staffId&&a.reason===staffAudit.reason))return reply(409,"REQUEST_ID_CONFLICT");
   const b=state.bookings.find(b=>b.bookingId===r.bookingId&&b.childId===studentId&&b.parentId===parentId);
   if(!b||!await owns())return reply(409,"COMMIT_UNCONFIRMED");
   return reply(200,"ALREADY_COMMITTED",{booking:projection(b)});
@@ -52,7 +53,7 @@ export async function createParentBooking({input,db,crypto,clock,parentId,studen
    if(finalEligibility.deposit!=="clear")return reply(403,"DEPOSIT_REQUIRED");
    const finalConflict=bookingConflict(s,target,studentId,at);if(finalConflict)return reply(409,finalConflict);
    const b={...target,bookingId:randomUUID(),childId:studentId,parentId,revision:randomUUID(),bookingStatus:"booked",createdAt:at,updatedAt:at};
-   const result=await repo.compareAndSet(snap.version,withBookingNotice({...s,bookings:[...s.bookings,b],commands:[...(s.commands??[]),{key,fingerprint,bookingId:b.bookingId,at}]},"booking-confirmed",b,at));
+   const result=await repo.compareAndSet(snap.version,withBookingNotice(withManualAction({...s,bookings:[...s.bookings,b],commands:[...(s.commands??[]),{key,fingerprint,bookingId:b.bookingId,at}]},staffAudit,key,b),"booking-confirmed",b,at));
    if(result.status==="conflict")continue;
    const confirmed=await replay((await repo.read()).state);
    return confirmed??reply(409,"COMMIT_UNCONFIRMED");
