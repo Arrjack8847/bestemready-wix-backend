@@ -1,4 +1,5 @@
 // P5-P6 initial enrollment only; no student membership activation or recurring mandate.
+import {savePaidStudentDetails} from "./paid-student-details.js";
 import {validateEnrollmentPayment} from './parent-payment-verification.js';
 import {createPreviewSessionAccess} from "./parent-auth/preview-otp.js";
 import {NOTICE_VERSION} from "./parent-auth/family-preview.js";
@@ -24,9 +25,10 @@ export function createSandboxMembershipRequest({apiKey,request}){
 }
 export async function dispatchParentCheckout({input,token="",db,crypto,clock,providerFor,lookupFor}){
  try{
-  const verifying=input?.action==="parent-payment-verify";
+  const details=input?.action==="parent-student-details";
+  const verifying=input?.action==="parent-payment-verify"||details;
   const statusOnly=input?.action==="parent-checkout-status"||verifying;
-  if(statusOnly?!exact(input,["action"]):input?.action!=="parent-checkout-create"||!exact(input,["action","accepted","termsVersion"])||input.accepted!==true||input.termsVersion!==CHECKOUT_TERMS)return reply(400,"INVALID_INPUT");
+  if(details?!exact(input,["action","name","birthYear"]):statusOnly?!exact(input,["action"]):input?.action!=="parent-checkout-create"||!exact(input,["action","accepted","termsVersion"])||input.accepted!==true||input.termsVersion!==CHECKOUT_TERMS)return reply(400,"INVALID_INPUT");
   const sessions=createPreviewSessionAccess({store:db,crypto,clock,accountType:"parent-test"});
   async function authority(){
    const a=await sessions.resolveIdentity(token);if(!a)return null;
@@ -46,13 +48,13 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
   async function present(row){const p=decode(row);if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");if(!p)return reply(200,"CHECKOUT_AVAILABLE",{amountMinor:36000,currency:"MYR",termsVersion:CHECKOUT_TERMS});if(p.status==="verified")return reply(200,"PAYMENT_VERIFIED",{amountMinor:36000,currency:"MYR"});if(p.status==="bound")return reply(200,"PAYMENT_PENDING",{amountMinor:36000,currency:"MYR",checkoutUrl:p.checkoutUrl});return reply(409,"RECONCILIATION_REQUIRED");}
   const old=await db.get(C,key);
   if(verifying||(statusOnly&&decode(old)?.status==="verified")){
-   const p=decode(old);if(!p||p.status==="reserved")return await present(old);
+   const p=decode(old);if(!p||p.status==="reserved")return details?reply(409,"PAYMENT_VERIFICATION_REQUIRED"):await present(old);
    if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
    let observation;
    try{const lookup=await lookupFor();observation=await lookup(p.providerId);}catch{return reply(503,"PAYMENT_LOOKUP_UNAVAILABLE");}
    const evidence=validateEnrollmentPayment(p,observation);
    if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
-   if(!evidence.ok)return reply(evidence.status==="PAYMENT_PENDING"?200:409,evidence.status,evidence.status==="PAYMENT_PENDING"?{amountMinor:36000,currency:"MYR",checkoutUrl:p.checkoutUrl}:{});
+   if(!evidence.ok)return reply(evidence.status==="PAYMENT_PENDING"&&!details?200:409,evidence.status,evidence.status==="PAYMENT_PENDING"?{amountMinor:36000,currency:"MYR",checkoutUrl:p.checkoutUrl}:{});
    if(p.status==="verified"&&p.paymentId!==evidence.paymentId)return reply(409,"PAYMENT_REVIEW_REQUIRED");
    // One provider payment may satisfy at most one enrollment. Durable claim survives CAS conflicts.
    const claimKey="p6-"+crypto.identityDigest("m1-p6-payment-binding",evidence.paymentId);
@@ -61,12 +63,12 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    if(!claim)await db.insert(C,claimKey,encode(binding));
    const confirmed=await db.get(C,claimKey);
    if(confirmed?.environment!=="sandbox-qa"||typeof confirmed.stateVersion!=="string"||Object.entries(binding).some(([k,v])=>JSON.parse(confirmed.stateJson)[k]!==v))return reply(409,"PAYMENT_REVIEW_REQUIRED");
-   if(p.status==="verified")return await present(old);
+   if(p.status==="verified")return details?await savePaidStudentDetails({input,payment:p,db,crypto,clock,authority}):await present(old);
    const next=encode({...p,status:"verified",paymentId:evidence.paymentId,verifiedAt:clock.now()});
    const won=await db.replaceIfVersion(C,key,old.stateVersion,next);
    const fresh=await db.get(C,key),record=decode(fresh);
    if(record?.status!=="verified"||record.paymentId!==evidence.paymentId||record.providerId!==p.providerId||record.reference!==p.reference||(won===true&&fresh.stateVersion!==next.stateVersion))return reply(409,"RECONCILIATION_REQUIRED");
-   return await present(fresh);
+   return details?await savePaidStudentDetails({input,payment:record,db,crypto,clock,authority}):await present(fresh);
   }
   if(old||statusOnly){if(decode(old)?.status==="verified")return reply(409,"PAYMENT_VERIFICATION_REQUIRED");return await present(old);}
   // Resolve configuration before reserving. One pending enrollment per parent. Never automatically retry a POST.
