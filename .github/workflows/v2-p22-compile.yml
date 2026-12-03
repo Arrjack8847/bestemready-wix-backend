@@ -1,0 +1,46 @@
+name: P2.2 isolated Wix source compile
+on:
+  push:
+    branches: [implementation/p2-2-native-business-api-20261203]
+    paths:
+      - '.github/workflows/v2-p22-compile.yml'
+      - 'src/backend/**'
+      - 'tests/v2-native-business-invocation.test.mjs'
+permissions:
+  contents: read
+concurrency:
+  group: wix-v2-dev-09d613aa
+  cancel-in-progress: false
+jobs:
+  compile:
+    if: github.repository == 'Arrjack8847/bestemready-wix-backend' && github.ref == 'refs/heads/implementation/p2-2-native-business-api-20261203' && vars.WIX_PHASE2_RM0_RUNNERS == '1'
+    environment: WIX_CLI_API_KEY
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify isolated P2.2 source and route hold
+        run: node --test tests/v2-native-business-invocation.test.mjs tests/v2-business-route-admission.test.mjs
+      - name: Install the existing Wix CLI
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Authenticate for preview only
+        env:
+          WIX_CLI_API_KEY: ${{ secrets.WIX_CLI_API_KEY }}
+        run: |
+          test -n "$WIX_CLI_API_KEY"
+          key="$(node -e 'const k=(process.env.WIX_CLI_API_KEY||"").trim(); if(!/^[!-~]+$/.test(k))process.exit(1);process.stdout.write(k)')"
+          printf '::add-mask::%s\n' "$key"
+          npm run wix -- login --api-key "$key"
+          unset key
+      - name: Stamp exact isolated preview revision
+        run: |
+          node --input-type=module -e 'import {writeFileSync} from "node:fs";if(!/^[a-f0-9]{40}$/.test(process.env.GITHUB_SHA))process.exit(1);writeFileSync("src/backend/v2/release-revision.js","// Isolated preview source revision. No publication.\nexport const revision=\x27"+process.env.GITHUB_SHA+"\x27;\n")'
+      - name: Compile Wix source in private preview
+        env:
+          CI: 'true'
+        run: npm run wix -- preview --source local
