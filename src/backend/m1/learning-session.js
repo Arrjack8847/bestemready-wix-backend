@@ -1,3 +1,4 @@
+import {withLearningAudit} from "./booking/learning-audit.js";
 import {extendedEnd,extensionFor,extensions} from "./booking/learning-extensions.js";
 import {createSchedulingRepository} from "./booking/repository.js";
 import {learningRows} from "./booking/learning-state.js";
@@ -46,7 +47,7 @@ export async function dispatchAdminLearning({input,db,clock,resolveStaff}){
    if(r.endedAt!==null)return {ok:true,status:"LEARNING_ENDED",bookingId:b.bookingId};
    next={...r,endedAt:now};
   }
-  const saved=await repo.compareAndSet(snap.version,{...s,learning:[...rows.filter(x=>x.bookingId!==b.bookingId),next]});
+  const saved=await repo.compareAndSet(snap.version,withLearningAudit({...s,learning:[...rows.filter(x=>x.bookingId!==b.bookingId),next]},{bookingId:b.bookingId,revision:b.revision,staffId:actor.staffId,at:now,kind:input.action}));
   if(saved.status==="conflict")continue;if(saved.status!=="committed")return fail("COMMIT_UNCONFIRMED");
   return {ok:true,status:input.action==="authorize-learning"?"LEARNING_AUTHORIZED":"LEARNING_ENDED",bookingId:b.bookingId};
  }

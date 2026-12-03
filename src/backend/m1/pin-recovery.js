@@ -96,3 +96,13 @@ export async function parentPinRecovery({input,db,crypto,clock,parentId,studentI
  return reply(200,"PIN_RESET",{nickname:o.nickname});
  }catch{return reply(503,"RECOVERY_UNAVAILABLE");}
 }
+
+// Read only historical approvals, including after consent is withdrawn. Never return credential versions or PINs.
+export async function readRecoveryAudit({db,crypto,clock,accountId}){
+ const a=await account(db,accountId);if(!a)return [];clean(a,clock.now());
+ const key=keyFor(crypto,accountId),row=await db.get(C,key);if(!row)return [];
+ const x=JSON.parse(row.stateJson);if(!child(x.parentId))throw Error("RECOVERY_LEDGER_INVALID");
+ const l=await ledger(db,crypto,{accountId,studentId:a.studentId,parentId:x.parentId});
+ if(JSON.stringify(row)!==JSON.stringify(l.row)||JSON.stringify(row)!==JSON.stringify(await db.get(C,key))||JSON.stringify(a)!==JSON.stringify(await account(db,accountId)))throw Error("RECOVERY_CHANGED");
+ return l.entries.map(({requestId,staffId,approvedAt})=>({requestId,staffId,approvedAt}));
+}
