@@ -1,11 +1,12 @@
 import {secrets} from 'wix-secrets-backend.v2';
 import {elevate} from 'wix-auth';
 import {fetch} from 'wix-fetch';
-import {nativeQaProfile} from './wix-qa-namespace.js';
-import {openWixQaRuntime} from './wix-qa-runtime.js';
+import wixData from 'wix-data';
+import {revision} from 'backend/v2/release-revision';
+import {verifyNativeSiteContext,openAttestedNativeQaRuntime} from './wix-native-attestation.js';
 const getSecretValue=elevate(secrets.getSecretValue);
-// Only a server-owned, independently verified attestor may call this factory.
-// Actual runtime compatibility, credential presence and redirect/abort behavior must be verified before mounting.
-export async function prepareNativeWixQaRuntime({attestRuntime}={}){
- return openWixQaRuntime({attestRuntime,getSecretValue,request:fetch,profile:nativeQaProfile});
-}
+const readNativeItem=(collection,id)=>wixData.get(collection,id,{suppressAuth:true,suppressHooks:true,consistentRead:true});
+// No caller-supplied attestor accepted by the actual Velo entrypoint.
+const options=envelope=>({envelope,revision,getSecretValue,request:fetch,readNativeItem});
+export async function verifyNativeWixSite(envelope){return verifyNativeSiteContext(options(envelope))}
+export async function prepareNativeWixQaRuntime({envelope}={}){return openAttestedNativeQaRuntime(options(envelope))}

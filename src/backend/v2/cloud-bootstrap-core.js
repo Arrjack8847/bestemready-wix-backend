@@ -1,5 +1,6 @@
 import {timingSafeEqual} from 'crypto';
 import {nativeQaProfile as p,namespaceAnchorId as id,qaKeysDistinct} from './wix-qa-namespace.js';
+import {matchesRestWitness} from './wix-native-site-witness.js';
 import {namespaceBinding} from './wix-qa-runtime.js';
 import {verifyBootstrapChallenge,signBootstrapReceipt} from './cloud-bootstrap-wire.js';
 const site='09d613aa-3a95-42ff-9ee3-2aa0c706c447',root='https://www.wixapis.com/wix-data/v2/items';
@@ -23,11 +24,11 @@ export async function bootstrapNativeAnchor({envelope,revision,getSecretValue,re
   const before=await read();
   if(before.status===200)return await match(before)?receipt('existing'):denied();
   if(before.status!==404)return denied();
-  // Refuse an unanchored populated collection. Never infer that inaccessible records are absent.
-  const q=await call(root+'/query','POST',{dataCollectionId:p.collection,query:{paging:{limit:1}},returnTotalCount:true,consistentRead:true});
+  // Exactly the independently provisioned witness must be present before initial anchor creation.
+  const q=await call(root+'/query','POST',{dataCollectionId:p.collection,query:{paging:{limit:2}},returnTotalCount:true,consistentRead:true});
   if(q.status!==200)return denied();
   const rows=await q.json();
-  if(!Array.isArray(rows.dataItems)||rows.dataItems.length!==0||rows.pagingMetadata?.total!==0){
+  if(!Array.isArray(rows.dataItems)||rows.dataItems.length!==1||rows.pagingMetadata?.total!==1||!matchesRestWitness(rows.dataItems[0])){
    const again=await read();return await match(again)?receipt('existing'):denied();
   }
   if(!verifyBootstrapChallenge({key,envelope,revision,origin,now:clock()}))return denied();

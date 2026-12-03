@@ -4,20 +4,21 @@ import {createBootstrapChallenge,verifyBootstrapReceipt} from '../src/backend/v2
 import {bootstrapNativeAnchor} from '../src/backend/v2/cloud-bootstrap-core.js';
 import {emptyNativeQaState,initializeEmptyNativeSnapshot} from '../src/backend/v2/wix-native-bootstrap-state.js';
 import {nativeQaProfile as p,namespaceAnchorId as id} from '../src/backend/v2/wix-qa-namespace.js';
+import {witnessId,witnessData} from '../src/backend/v2/wix-native-site-witness.js';
 import {runtimeFor} from './v2-wix-qa-fixture.mjs';
 const k=n=>Array.from({length:32},(_,i)=>(i+n).toString(16).padStart(2,'0')).join('');
 const key=k(0),origin='https://review.example.vercel.app',revision='a'.repeat(40),now=1796280000000;
 const envelope=createBootstrapChallenge({key,origin,revision,now,nonce:'b'.repeat(64)});
 const secrets={V2_REVIEW_BRIDGE_KEY:key,V2_REVIEW_ORIGIN:origin,DEV_DATA_API_KEY:'fixture-key',V2_NATIVE_QA_SHARD_KEY:k(32),V2_NATIVE_QA_PARENT_AUTH_SECRET:k(64),V2_NATIVE_QA_STUDENT_AUTH_SECRET:k(96)};
 function setup(){
- const rows=new Map(),calls=[],names=[];let created=0;
+ const rows=new Map([[witnessId,{id:witnessId,dataCollectionId:p.collection,data:witnessData}]]),calls=[],names=[];let created=0;
  const reply=(data,status=200)=>new Response(JSON.stringify(data),{status});
  const request=async(url,init)=>{
   calls.push({url,method:init.method});
   assert.equal(new URL(url).origin,'https://www.wixapis.com');
   if(init.method==='GET')return rows.has(id)?reply({dataItem:rows.get(id)}):reply({},404);
   assert.equal(init.method,'POST');const b=JSON.parse(init.body);assert.equal(b.dataCollectionId,p.collection);
-  if(url.endsWith('/query'))return reply({dataItems:[...rows.values()].slice(0,1),pagingMetadata:{total:rows.size}});
+  if(url.endsWith('/query'))return reply({dataItems:[...rows.values()].slice(0,2),pagingMetadata:{total:rows.size}});
   assert.equal(b.dataItem.id,id);if(rows.has(id))return reply({},409);
   rows.set(id,{...b.dataItem,dataCollectionId:p.collection});created++;return reply({dataItem:rows.get(id)});
  };
@@ -27,7 +28,7 @@ function setup(){
 test('authenticated bootstrap creates exactly one fixed anchor and replay verifies rather than resets',async()=>{
  const f=setup(),r=await f.run();assert.equal(r.status,200);assert.equal(r.body.state,'created');assert.equal(verifyBootstrapReceipt({key,envelope,result:r.body}),true);
  assert.equal((await f.run()).body.state,'existing');assert.equal(f.created(),1);
- assert.equal(f.rows.size,1);assert.ok(!JSON.stringify([...f.rows]).includes(key));assert.ok(f.calls.every(c=>c.method!=='PUT'));
+ assert.equal(f.rows.size,2);assert.ok(!JSON.stringify([...f.rows]).includes(key));assert.ok(f.calls.every(c=>c.method!=='PUT'));
 });
 test('wrong signature, revision or origin never reads storage or private auth secrets',async()=>{
  const f=setup();for(const e of [{...envelope,signature:'c'.repeat(64)},{...envelope,revision:'d'.repeat(40)},{...envelope,origin:'https://wrong.vercel.app'}])assert.equal((await f.run({envelope:e})).status,403);
