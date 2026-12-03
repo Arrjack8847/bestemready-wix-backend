@@ -1,0 +1,8 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {dispatchStudentAuth} from '../src/backend/m1/student-auth-core.js';
+const a='A'.repeat(43),b='B'.repeat(43);
+const fixture=()=>{const sessions=new Map([[a,'student-a'],[b,'student-b']]);return {sessions,context:{identity:{resolveStudentSession:async t=>sessions.has(t)?{studentId:sessions.get(t)}:null,logout:async t=>{sessions.delete(t)}},locate:async()=>null,proof:async()=>null},db:{get:async(c,id)=>({childId:id,name:id,accountStatus:'preview-test'})},emails:[],validEmail:()=>false,reserveEmail:async()=>null};};
+test('identity comes from verified session, never submitted ID',async()=>{const f=fixture();for(const [token,id] of [[a,'student-a'],[b,'student-b']]){const r=await dispatchStudentAuth({...f,input:{action:'status'},studentToken:token});assert.equal(r.body.student.id,id);}assert.equal((await dispatchStudentAuth({...f,input:{action:'status',studentId:'student-b'},studentToken:a})).http,400);});
+test('logout revokes session, unauthenticated lookup reveals nothing',async()=>{const f=fixture();await dispatchStudentAuth({...f,input:{action:'logout'},studentToken:a});const r=await dispatchStudentAuth({...f,input:{action:'status'},studentToken:a});assert.deepEqual(r.body,{ok:true,status:'NOT_VERIFIED'});assert.equal((await dispatchStudentAuth({...f,input:{action:'status'},studentToken:b})).body.student.id,'student-b');});
+test('allowlist rejects arbitrary email and proof required to list',async()=>{const f=fixture();assert.equal((await dispatchStudentAuth({...f,input:{action:'request',email:'other@example.com'}})).http,403);assert.equal((await dispatchStudentAuth({...f,input:{action:'list'}})).http,401);});

@@ -16,3 +16,7 @@ export function get_bsrHealth(request) {
     body: JSON.stringify({ ok: true, service: 'be-stem-ready-wix', contract: 'm1-v1' })
   });
 }
+
+import { studentAuthOptions, studentAuthPost } from 'backend/m1/student-auth-endpoint';
+export function options_bsrStudentAuth(request) { return studentAuthOptions(request); }
+export async function post_bsrStudentAuth(request) { return studentAuthPost(request); }

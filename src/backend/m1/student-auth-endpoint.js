@@ -1,0 +1,42 @@
+// Development student authentication only. Existing preview identity and CMS records are reused.
+import {fetch} from 'wix-fetch';
+import {secrets} from 'wix-secrets-backend.v2';
+import {elevate} from 'wix-auth';
+import {response} from 'wix-http-functions';
+import {createWixStore} from './parent-auth/wix-store.js';
+import {createAuthCrypto,createPortalOtpMailer,previewRecipients,validPreviewEmail} from './parent-auth/secure-auth-transport.js';
+import {createStudentAuthCrypto} from './student-auth/crypto.js';
+import {createStudentContext} from './student-auth/session-context.js';
+import {reserveIntegratedEmail} from './parent-auth/preview-email-budget.js';
+import {dispatchStudentAuth} from './student-auth-core.js';
+const getSecretValue=elevate(secrets.getSecretValue);
+const origins=new Set(['http://localhost:8000','http://127.0.0.1:8000','http://localhost:5173','http://127.0.0.1:5173']);
+const header=(request,name)=>{const values=Object.entries(request.headers||{}).filter(([k])=>k.toLowerCase()===name).map(([,v])=>v);return values.length===1&&typeof values[0]==='string'?values[0]:'';};
+const cors=origin=>origins.has(origin)?{'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type, Authorization, X-BSR-Student-Proof','Vary':'Origin'}:{};
+const reply=(origin,status,body)=>response({status,headers:{...cors(origin),'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'},body:JSON.stringify(body)});
+const request=(url,options)=>fetch(url,{method:options.method,headers:options.headers,...(options.body===undefined?{}:{body:options.body}),redirect:'error',timeout:10000});
+const secret=async(name)=>{const r=await getSecretValue(name);if(typeof r?.value!=='string'||!r.value.trim())throw Error('CONFIGURATION_REQUIRED');return r.value;};
+export function studentAuthOptions(req){const origin=header(req,'origin');return reply(origin,origins.has(origin)?200:403,{ok:origins.has(origin)});}
+export async function studentAuthPost(req){
+ const origin=header(req,'origin');
+ const bad=(http,status)=>reply(origin,http,{ok:false,status});
+ if(!origins.has(origin))return bad(403,'SIGN_IN_REFUSED');
+ if(!/^application\/json(?:\s*;|$)/i.test(header(req,'content-type')))return bad(400,'INVALID_INPUT');
+ const length=header(req,'content-length');if(length&&(!/^\d+$/.test(length)||Number(length)>1024))return bad(413,'INVALID_INPUT');
+ let input;
+ try{const raw=await req.body.text();if(typeof raw!=='string'||raw.length>1024)return bad(413,'INVALID_INPUT');input=JSON.parse(raw);}catch{return bad(400,'INVALID_INPUT');}
+ const authorization=header(req,'authorization'),proofToken=header(req,'x-bsr-student-proof');
+ if(authorization&&!/^Bearer [A-Za-z0-9_-]{43}$/.test(authorization))return bad(401,'SIGN_IN_REFUSED');
+ try{
+  if(await secret('M1_STUDENT_AUTH_ENABLED')!=='1')return bad(503,'CONFIGURATION_REQUIRED');
+  const names=['WIX_DEV_DATA_API_KEY','PARENT_AUTH_SECRET','STUDENT_AUTH_SECRET','RESEND_API_KEY','RESEND_TEST_RECIPIENT','PARENT_PREVIEW_VERIFIED_SENDER'];
+  const values=await Promise.all(names.map(secret));
+  let extra='';try{extra=(await getSecretValue('PARENT_PREVIEW_RECIPIENTS'))?.value??'';}catch{}
+  // Compatibility parameters for the reused, preview-only identity implementation.
+  const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',PARENT_PREVIEW_RECIPIENTS:extra,...Object.fromEntries(names.map((n,i)=>[n,values[i]]))};
+  const db=createWixStore(env,request),auth=createAuthCrypto(env),clock={now:()=>Date.now()},emails=previewRecipients(env);
+  const context=createStudentContext({db,auth,crypto:createStudentAuthCrypto(env),clock,emails,mailerFor:email=>createPortalOtpMailer(env,email,request),open:false});
+  const result=await dispatchStudentAuth({input,proofToken,studentToken:authorization.slice(7),context,db,emails,validEmail:validPreviewEmail,reserveEmail:email=>reserveIntegratedEmail({store:db,crypto:auth,clock,email})});
+  return reply(origin,result.http,result.body);
+ }catch{return bad(503,'CONFIGURATION_REQUIRED');}
+}
