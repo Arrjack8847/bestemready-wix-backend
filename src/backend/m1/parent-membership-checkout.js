@@ -35,6 +35,7 @@ export function sandboxCheckoutUrlFinding(value){
  if(value.length>2048)return "URL_TOO_LONG";
  if(!value.startsWith("https://"))return "URL_SCHEME_UNEXPECTED";
  if(value.startsWith("https://securecheckout.hit-pay.com/"))return "URL_LIVE_ORIGIN_REFUSED";
+ if(value.startsWith("https://checkout.sandbox.hit-pay.com/payment-request/"))return "URL_ALTERNATE_SANDBOX_ORIGIN";
  if(!value.startsWith("https://securecheckout.sandbox.hit-pay.com/"))return "URL_SANDBOX_ORIGIN_UNCONFIRMED";
  if(!value.startsWith("https://securecheckout.sandbox.hit-pay.com/payment-request/"))return "URL_PATH_UNEXPECTED";
  return sandboxCheckoutUrl(value)?"URL_ACCEPTED":"URL_PATH_FORMAT_UNCONFIRMED";
