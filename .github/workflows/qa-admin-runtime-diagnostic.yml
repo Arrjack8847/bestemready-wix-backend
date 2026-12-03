@@ -1,0 +1,27 @@
+name: QA admin runtime read-only diagnostic
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/qa-admin-runtime-diagnostic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe live and test-site contracts without credentials or writes
+        run: |
+          node --input-type=module <<'NODE'
+          const base='https://designerbestemread.wixstudio.com/my-site-1/_functions/';
+          for(const suffix of ['','?rc=test-site']){
+            for(const [label,body] of [['malformed','{'],['empty-login',JSON.stringify({action:'admin-login',username:'',password:''})],['anonymous-overview','{}']]){
+              try{
+                const r=await fetch(base+'bsrAdminOverview'+suffix,{method:'POST',headers:{'Content-Type':'application/json'},body,redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(15000)});
+                let status='NON_JSON_RESPONSE';
+                try{const j=await r.json();if(typeof j.status==='string'&&/^[A-Z_]{1,80}$/.test(j.status))status=j.status;}catch{}
+                console.log(JSON.stringify({target:suffix?'test-site':'live',label,http:r.status,status}));
+              }catch{console.log(JSON.stringify({target:suffix?'test-site':'live',label,status:'TRANSPORT_UNAVAILABLE'}));}
+            }
+          }
+          NODE
