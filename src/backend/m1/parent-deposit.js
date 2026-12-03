@@ -1,5 +1,6 @@
 // A9: verified parent-only deposit collection, fixed RM50 sandbox checkout.
 import {randomUUID} from "node:crypto";
+import {enrollmentMerchantConfirmed} from "./parent-payment-verification.js";
 import {createSchedulingRepository} from "./booking/repository.js";
 import {deposits} from "./booking/deposit-state.js";
 import {n4,digest,appendLedger,depositBalance,monthlyNoShows} from "./booking/automation-state.js";
@@ -12,15 +13,15 @@ export function createSandboxDepositRequest({apiKey,request}){
  if(typeof apiKey!=="string"||!apiKey.trim())throw Error("SANDBOX_CONFIG_REQUIRED");
  return async reference=>{
  if(!/^deposit-[a-f0-9-]{36}$/.test(reference))throw Error("INVALID_REFERENCE");
- const r=await request("https://api.sandbox.hit-pay.com/v1/payment-requests",{method:"POST",headers:{"X-BUSINESS-API-KEY":apiKey,"X-Requested-With":"XMLHttpRequest","Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({amount:50,currency:"MYR",purpose:"BE STEM READY sandbox attendance deposit",reference_number:reference,allow_repeated_payments:"false",send_email:"false",send_sms:"false",expires_after:"30 mins"}),redirect:"error"});
+ const r=await request("https://api.sandbox.hit-pay.com/v1/payment-requests",{method:"POST",headers:{"X-BUSINESS-API-KEY":apiKey,"X-Requested-With":"XMLHttpRequest","Content-Type":"application/x-www-form-urlencoded",Accept:"application/json"},body:new URLSearchParams({amount:"50.00",currency:"MYR",purpose:"BE STEM READY sandbox attendance deposit",reference_number:reference,allow_repeated_payments:"false",send_email:"false",send_sms:"false",expires_after:"30 mins"}).toString(),redirect:"error"});
  if(!r.ok)throw Error("DEPOSIT_UNCONFIRMED");const p=await r.json();
  if(!id(p.id)||!url(p.url)||p.reference_number!==reference||!amount(p.amount)||String(p.currency).toUpperCase()!=="MYR"||p.status!=="pending")throw Error("DEPOSIT_UNCONFIRMED");return {providerId:p.id,checkoutUrl:p.url};
  };
 }
 export function verifyDeposit(d,o){
- const p=o?.provider,merchant=o?.merchant,owners=[p?.business_id,p?.location?.business_id].filter(x=>x!=null),q=p?.payments?.[0];
- if(!id(merchant)||!owners.length||owners.some(x=>x!==merchant)||p.id!==d.providerId||p.reference_number!==d.id||String(p.currency).toUpperCase()!=="MYR"||!amount(p.amount))return null;
- if(p.status!=="completed"||p.payments?.length!==1||!id(q?.id)||q.status!=="succeeded"||String(q.currency).toUpperCase()!=="MYR"||!amount(q.amount)||!/^(0)(?:\.0{1,2})?$/.test(String(q.refunded_amount)))return null;
+ const p=o?.provider,q=p?.payments?.[0];
+ if(!enrollmentMerchantConfirmed(o)||p.id!==d.providerId||p.reference_number!==d.id||String(p.currency).toUpperCase()!=="MYR"||!amount(p.amount))return null;
+ if(p.status!=="completed"||!Array.isArray(p.payments)||p.payments.length!==1||!id(q?.id)||q.status!=="succeeded"||String(q.currency).toUpperCase()!=="MYR"||!amount(q.amount)||!/^(0)(?:\.0{1,2})?$/.test(String(q.refunded_amount)))return null;
  return q.id;
 }
 export async function dispatchParentDeposit({input,db,crypto,clock,parentId,studentId,accountId,authority,depositProviderFor,lookupFor}){
