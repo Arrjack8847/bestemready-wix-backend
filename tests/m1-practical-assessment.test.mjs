@@ -1,0 +1,17 @@
+import {test} from "node:test";import assert from "node:assert/strict";import {studentPractical,dispatchAdminPractical} from "../src/backend/m1/practical-assessment.js";import {nicknameRecordId} from "../src/backend/m1/student-registration.js";
+test("L4 completed build submission, authorized grading, retry and permanent verified pass",async()=>{const rows=new Map(),studentId="qa-j2-"+"a".repeat(64),accountId=nicknameRecordId("practicalstudent"),clock={now:()=>1800000000000},actor={role:"student",environment:"private-preview",studentId},staff={staffId:"staff-practical-grader",version:"v",permissions:["schedule:attendance"]},db={get:async(c,k)=>structuredClone(rows.get(c+"/"+k)??null),insert:async(c,k,r)=>{if(rows.has(c+"/"+k))return false;rows.set(c+"/"+k,structuredClone(r));return true;},replaceIfVersion:async(c,k,v,r)=>{if(rows.get(c+"/"+k)?.stateVersion!==v)return false;rows.set(c+"/"+k,structuredClone(r));return true;}};
+ rows.set("M1StudentAccounts/"+accountId,{studentId,nickname:"PracticalStudent",nicknameKey:"practicalstudent",accountStatus:"preview-test",registeredAt:clock.now()-1000,stateVersion:"a".repeat(32)});
+ const args={db,clock,resolveStudent:async()=>actor,resolveProject:async()=>actor},input={action:"nickname-practical-submit",projectId:"funny-cat"},submit=()=>studentPractical({...args,input});
+ assert.equal((await submit()).status,"BUILD_COMPLETION_REQUIRED");
+ rows.set("M1StudentProgress/m1-"+studentId+"-robot",{studentId,course:"robot",schemaVersion:1,stateVersion:"b".repeat(32),completedLessonIds:["funny-cat"],completedProjectIds:["funny-cat"],currentLessonId:"",quizResults:[]});
+ assert.equal((await studentPractical({...args,input:{...input,scores:{assembly:5}}})).status,"INVALID_INPUT");
+ const first=await submit();assert.equal(first.attempt.status,"submitted");assert.equal((await submit()).attempt.attemptId,first.attempt.attemptId);
+ const cmd={action:"grade-practical",accountId,attemptId:first.attempt.attemptId,scores:{assembly:3,components:3,functionality:3,explanation:3},feedback:"Improve stability"},admin={db,clock,resolveStaff:async()=>staff,input:cmd};
+ assert.equal((await dispatchAdminPractical({...admin,resolveStaff:async()=>({...staff,permissions:[]})})).status,"ADMIN_ACCESS_REQUIRED");
+ assert.equal((await dispatchAdminPractical(admin)).attempt.status,"retry");assert.equal((await dispatchAdminPractical(admin)).attempt.total,12);
+ const second=await submit();assert.notEqual(second.attempt.attemptId,first.attempt.attemptId);
+ const passed=await dispatchAdminPractical({...admin,input:{...cmd,attemptId:second.attempt.attemptId,scores:{assembly:4,components:4,functionality:4,explanation:4}}});assert.equal(passed.attempt.status,"passed");assert.equal((await submit()).attempt.attemptId,second.attempt.attemptId);
+ assert.equal((await dispatchAdminPractical({...admin,input:{...cmd,attemptId:second.attempt.attemptId}})).status,"PRACTICAL_ALREADY_GRADED");
+ assert.equal((await studentPractical({...args,resolveStudent:async()=>null,input:{action:"nickname-practical-status",projectId:"funny-cat"}})).status,"STUDENT_AUTH_REQUIRED");
+ assert.equal((await dispatchAdminPractical({...admin,input:{action:"practical-assessments",accountId,page:1}})).total,2);
+});
