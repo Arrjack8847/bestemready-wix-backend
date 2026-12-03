@@ -1,0 +1,54 @@
+// Internal QA composition. One request-bound CAS authority for account, parent, centre, learning.
+// The caller must be the native server-owned policy root; this is deliberately not an HTTP endpoint.
+import {randomUUID} from 'crypto';
+import {requireQaRuntime} from './wix-qa-runtime.js';
+import {createSharedQaRequestStore} from './wix-shared-qa-store.js';
+import {createNativeParentConsentAuthority} from './parent-consent.js';
+import {createAccountService} from './account-service.js';
+import {createNativeCentreRuntime} from './centre-runtime.js';
+import {createLearningService} from './v2-learning-ledger.js';
+import * as contracts from './contracts.js';
+import {createPhase2NicknameClaims} from './wix-nickname-claims.js';
+import {createPhase2SettlementClaims} from './wix-settlement-claims.js';
+import {verifiedPaymentEvent} from './payment-inbox.js';
+const validToken=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{43}$/.test(x);
+const required=(obj,names)=>{for(const name of names)if(typeof obj?.[name]!=='function')throw Error('NATIVE_POLICY_REQUIRED:'+name)};
+function cookie(request){const rows=(request?.headers?.get('cookie')??'').split(';').map(x=>x.trim()).filter(x=>x.startsWith('__Host-bsr-v2-student='));const v=rows.length===1?rows[0].slice('__Host-bsr-v2-student='.length):'';return validToken(v)?v:null;}
+export async function prepareNativeSharedServices({runtime,context,resolveAdmission,providers,policy}={}){
+ const {clock}=requireQaRuntime(runtime);
+ required(policy,['selectApprovedConsent','resolvePeriod','resolveAdmin','initializeAcademic','resolveRecoverySnapshot','resolveDeviceSnapshot','resolveAdminSnapshot','resolveCentreAdminSnapshot','projectGrant','resolveVerifiedActivityEvidence','selectWaiter','timerPolicy','observePayment']);
+ required(providers?.parentCrypto,['sessionDigest']);required(providers?.studentCrypto,['hashPin','verifyPin','sessionDigest','sessionToken','rateDigest']);
+ const store=createSharedQaRequestStore({runtime,context,resolveAdmission});
+ const consent=createNativeParentConsentAuthority({runtime,store,clock,crypto:providers.parentCrypto,selectApprovedConsent:policy.selectApprovedConsent});
+ const crypto=providers.studentCrypto,dummyCredential=await crypto.hashPin('dummy','000000');
+ // A global claim is obtained only after freshly resolving the parent proof against the same authority.
+ const claims=createPhase2NicknameClaims({runtime,resolveRegistration:async input=>{
+  if(context.operation!=='complete-registration'||!Array.isArray(input?.operationArgs))return null;
+  const [actor,attemptId,,,displayNickname]=input.operationArgs;
+  const p=await consent.resolveParentProof(actor);
+  if(!p||p.attemptId!==attemptId||p.parentId!==input.proof?.parentId||p.studentId!==input.proof?.studentId||p.consentVersion!==input.proof?.consentVersion||typeof displayNickname!=='string'||displayNickname.normalize('NFKC').trim().toLowerCase()!==input.nickname)return null;
+  return {operation:'complete-registration',parentId:p.parentId,studentId:p.studentId,attemptId:p.attemptId,nickname:input.nickname};
+ }});
+ async function observePayment(attemptId){
+  const snap=await store.read(),rows=snap.state.attempts.filter(x=>x.id===attemptId);if(rows.length!==1)return null;
+  const observation=await policy.observePayment(attemptId);
+  if(!verifiedPaymentEvent(snap.state,rows[0],observation))return null;
+  if((await store.read()).version!==snap.version)return null;
+  return observation;
+ }
+ const settlements=createPhase2SettlementClaims({runtime,resolveVerifiedSettlement:observePayment});
+ const accounts=createAccountService({store,crypto,clock,newId:randomUUID,limits:policy.limits,dummyCredential,resolveParentProof:consent.resolveParentProof,resolveParentProofSnapshot:consent.resolveProofSnapshot,observePayment,resolvePeriod:policy.resolvePeriod,resolveAdmin:policy.resolveAdmin,initializeAcademic:policy.initializeAcademic,resolveRecoverySnapshot:policy.resolveRecoverySnapshot,requireCheckoutReceipt:true,requireVerifiedPaymentEvent:true,requireNicknameClaim:true,reserveNickname:input=>claims.reserve(input),requireSettlementClaim:true,reserveSettlement:input=>settlements.reserve(input)});
+ const resolveSnapshot=(request,state,now)=>{
+  const t=cookie(request);if(!t||!Number.isSafeInteger(now))return null;
+  const digest=crypto.sessionDigest(t),sessions=state.sessions.filter(x=>x.digest===digest&&!x.revoked&&now<x.expiresAt);
+  if(sessions.length!==1)return null;const session=sessions[0],students=state.students.filter(x=>x.id===session.studentId&&x.credentialVersion===session.credentialVersion);
+  if(students.length!==1)return null;const student=students[0];
+  const deviceId=policy.resolveDeviceSnapshot(request,state,now,{studentId:student.id,sessionDigest:digest});
+  if(typeof deviceId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(deviceId))return null;
+  return {principal:{role:'student',studentId:student.id,version:student.credentialVersion},deviceId};
+ };
+ const auth=Object.freeze({resolveSnapshot,async resolvePrincipal(request){const t=cookie(request),p=t&&await accounts.resolve(t);return p?{role:'student',studentId:p.id,version:p.version}:null;}});
+ const centre=createNativeCentreRuntime({runtime,store,auth,clock,resolveAdminSnapshot:policy.resolveAdminSnapshot,resolveCentreAdminSnapshot:policy.resolveCentreAdminSnapshot,projectGrant:policy.projectGrant,resolveVerifiedActivityEvidence:policy.resolveVerifiedActivityEvidence,selectWaiter:policy.selectWaiter,timerPolicy:policy.timerPolicy,allowAdjustment:policy.allowAdjustment});
+ const learning=createLearningService({authority:centre.authority,boundary:contracts.learningBoundary,isCommand:contracts.isCommand,principalScope:contracts.principalScope,draftCheckpointApproved:false});
+ return Object.freeze({store,consent,accounts,auth,centre,learning,authority:'LIVE_AUTHORITY_NOT_ACCEPTED'});
+}

@@ -1,3 +1,4 @@
+import {requireSharedQaStore} from './wix-shared-qa-store.js';
 // Server-only persistence for the existing preview OTP engine, in the shared authority.
 import {randomUUID} from 'crypto';
 const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -6,8 +7,16 @@ const stamp=x=>Number.isSafeInteger(x)&&x>0;
 const epoch=x=>Date.parse(typeof x==='string'?x:x?.$date);
 const fail=code=>({ok:false,code});
 const names={AuthenticationChallenges:['parentOtpChallenges','identityKey'],AuthSessions:['parentEmailSessions','sessionDigest']};
-export function createParentConsentAuthority({scope,store,crypto,clock=Date.now,selectApprovedConsent}){
- if(scope!=='isolated-local-test'||typeof crypto?.sessionDigest!=='function')throw Error('LOCAL_SCOPE_REQUIRED');
+export function createParentConsentAuthority(options){
+ if(options?.scope!=='isolated-local-test')throw Error('LOCAL_SCOPE_REQUIRED');
+ return createParentConsentCore(options);
+}
+export function createNativeParentConsentAuthority({runtime,store,...options}){
+ requireSharedQaStore(runtime,store);
+ return createParentConsentCore({...options,store});
+}
+function createParentConsentCore({store,crypto,clock=Date.now,selectApprovedConsent}){
+ if(typeof crypto?.sessionDigest!=='function')throw Error('PARENT_CRYPTO_REQUIRED');
  function locate(s,collection,id){if(!Object.hasOwn(names,collection)||!digest(id))throw Error('INVALID_OTP_RECORD');const [key,field]=names[collection],rows=s[key]??[],hits=rows.filter(x=>x[field]===id);if(hits.length>1)throw Error('AMBIGUOUS_OTP_RECORD');return {key,field,row:hits[0]};}
  async function replace(collection,id,expected,next){
   for(let n=0;n<8;n++){

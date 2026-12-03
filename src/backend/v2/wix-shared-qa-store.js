@@ -5,6 +5,8 @@ import {createHmac,createHash,randomUUID} from 'crypto';
 import {requireQaRuntime} from './wix-qa-runtime.js';
 import {createWixRestTransport} from './wix-rest-transport.js';
 import {createWixAdmissionStorage} from './wix-request-storage.js';
+const nativeStores=new WeakMap();
+export function requireSharedQaStore(runtime,store){requireQaRuntime(runtime);if(nativeStores.get(store)!==runtime)throw Error('SHARED_QA_STORE_REQUIRED');return store;}
 const collection='V2ProviderAcceptance',recordId='qa-v2-phase2-authority-20261203-001';
 const token=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x)&&x!=='absent';
 export function createSharedQaRequestStore({runtime,context,resolveAdmission}={}){
@@ -44,5 +46,5 @@ export function createSharedQaRequestStore({runtime,context,resolveAdmission}={}
   }catch(e){if(e===stale)return {status:'conflict'};if(e===denied||e?.message==='ADMISSION_DENIED')return {status:'denied'};return {status:'unconfirmed',version}}
  }
  async function reconcile(version){await read();return storage.reconcile(version);}
- return Object.freeze({read,compareAndSet,reconcile});
+ const result=Object.freeze({read,compareAndSet,reconcile});nativeStores.set(result,runtime);return result;
 }

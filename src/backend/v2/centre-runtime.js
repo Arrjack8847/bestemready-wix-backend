@@ -1,3 +1,4 @@
+import {requireSharedQaStore} from './wix-shared-qa-store.js';
 // Local V2.1 integration. Same SQLite authority as account service; no provider, route mount or production activation.
 import {createHash,randomUUID} from 'crypto';
 import {createBookingFixture,slotFor,dayOf,dayStart,POLICY,membershipStatus} from './booking-fixture.js';
@@ -117,4 +118,11 @@ function createCentreCore({store,auth,clock=Date.now,resolveAdmin=async()=>null,
 export function createLocalCentreRuntime(options){
  if(options?.scope!=='isolated-local-test')throw Error('LOCAL_SCOPE_REQUIRED');
  return createCentreCore(options);
+}
+
+// Explicit native QA composition; the same business core, never a live route.
+export function createNativeCentreRuntime({runtime,store,...options}){
+ requireSharedQaStore(runtime,store);
+ for(const name of ['resolveAdminSnapshot','resolveCentreAdminSnapshot','projectGrant','resolveVerifiedActivityEvidence','selectWaiter','timerPolicy'])if(typeof options[name]!=='function')throw Error('NATIVE_CENTRE_POLICY_REQUIRED:'+name);
+ return createCentreCore({...options,store,scope:'isolated-wix-preview'});
 }
