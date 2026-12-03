@@ -1,0 +1,113 @@
+name: I3 Wix main cloud preview
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'tests/m1-*.test.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'wix.config.json'
+      - '.github/workflows/i3-wix-main-cloud.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wix-v2-dev-09d613aa
+  cancel-in-progress: false
+jobs:
+  source:
+    if: github.repository == 'Arrjack8847/bestemready-wix-backend' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify main source
+        run: node --experimental-default-type=module --test tests/m1-*.test.mjs
+  compile-preview:
+    needs: source
+    if: github.repository == 'Arrjack8847/bestemready-wix-backend' && github.ref == 'refs/heads/main' && vars.WIX_PHASE2_RM0_RUNNERS == '1'
+    environment: WIX_CLI_API_KEY
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify isolated Wix target
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const config = JSON.parse(readFileSync('wix.config.json','utf8'));
+          assert.equal(process.env.GITHUB_REPOSITORY,'Arrjack8847/bestemready-wix-backend');
+          assert.equal(process.env.GITHUB_REF,'refs/heads/main');
+          assert.match(process.env.GITHUB_SHA,/^[a-f0-9]{40}$/);
+          assert.equal(config.siteId,'09d613aa-3a95-42ff-9ee3-2aa0c706c447');
+          assert.equal(config.uiVersion,'7');
+          NODE
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install existing Wix CLI dependencies
+        run: |
+          if test -f package-lock.json; then
+            npm ci --ignore-scripts --no-audit --no-fund
+          else
+            npm install --ignore-scripts --no-audit --no-fund
+          fi
+          npm ls @wix/cli --depth=0
+      - name: Authenticate Wix CLI
+        env:
+          WIX_CLI_API_KEY: ${{ secrets.WIX_CLI_API_KEY }}
+        run: |
+          key="$(node -e 'const key=(process.env.WIX_CLI_API_KEY||"").trim(); if(!/^[!-~]+$/.test(key)) process.exit(1); process.stdout.write(key)')"
+          printf '::add-mask::%s\n' "$key"
+          ./node_modules/.bin/wix login --api-key "$key"
+          unset key
+          ./node_modules/.bin/wix whoami
+      - name: Reserve one cloud preview per exact main revision
+        id: claim
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {appendFileSync} from 'node:fs';
+          const sha=process.env.GITHUB_SHA;
+          const root='https://api.github.com/repos/Arrjack8847/bestemready-wix-backend';
+          const request=(path,init={})=>fetch(root+path,{...init,redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json','Content-Type':'application/json','X-GitHub-Api-Version':'2022-11-28'}});
+          const head=await request('/git/ref/heads/main');
+          assert.ok(head.ok,'Main head unavailable');
+          assert.equal((await head.json()).object.sha,sha,'Superseded revision');
+          const ref='tags/wix-i3-main-preview-intent-'+sha;
+          const existing=await request('/git/ref/'+ref);
+          assert.equal(existing.status,404,'Existing or unconfirmed preview intent; reconcile before retry');
+          const created=await request('/git/refs',{method:'POST',body:JSON.stringify({ref:'refs/'+ref,sha})});
+          assert.equal(created.status,201,'Preview intent unconfirmed; no automatic retry');
+          const check=await request('/git/ref/'+ref);
+          assert.ok(check.ok);
+          assert.equal((await check.json()).object.sha,sha);
+          const latest=await request('/git/ref/heads/main');
+          assert.ok(latest.ok);
+          assert.equal((await latest.json()).object.sha,sha,'Main moved after preview reservation');
+          appendFileSync(process.env.GITHUB_OUTPUT,'claimed=true\n');
+          NODE
+      - name: Compile exact main source in Wix cloud preview
+        if: steps.claim.outputs.claimed == 'true'
+        env:
+          CI: 'true'
+        run: ./node_modules/.bin/wix preview --source local
+      - name: Record preview-only release boundary
+        if: success() && steps.claim.outputs.claimed == 'true'
+        run: |
+          echo "Cloud preview completed for $GITHUB_SHA on the configured isolated development site." >> "$GITHUB_STEP_SUMMARY"
+          echo 'LIVE_AUTHORITY_NOT_ACCEPTED. Publication is intentionally disabled pending release baseline, revision proof and preservation checks. No CMS mutations, email or payment tests.' >> "$GITHUB_STEP_SUMMARY"
