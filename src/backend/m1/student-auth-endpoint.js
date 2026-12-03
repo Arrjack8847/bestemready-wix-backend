@@ -12,6 +12,7 @@ import {createNicknameIdentity} from './student-nickname-auth.js';
 import {registerStudent} from './student-registration.js';
 import {createStudentRateLimit} from './student-auth/rate-limit.js';
 import {dispatchStudentAuth} from './student-auth-core.js';
+import {validateParentEmailSubmission} from './parent-email-submission.js';
 const getSecretValue=elevate(secrets.getSecretValue);
 const origins=new Set(['http://localhost:8000','http://127.0.0.1:8000','http://localhost:5173','http://127.0.0.1:5173','https://turbo-acorn-4jv4xq747rpgc7xqj-8000.app.github.dev']);
 const header=(request,name)=>{const values=Object.entries(request.headers||{}).filter(([k])=>k.toLowerCase()===name).map(([,v])=>v);return values.length===1&&typeof values[0]==='string'?values[0]:'';};
@@ -32,6 +33,10 @@ export async function studentAuthPost(req){
  if(authorization&&!/^Bearer [A-Za-z0-9_-]{43}$/.test(authorization))return bad(401,'SIGN_IN_REFUSED');
  try{
   if(await secret('M1_STUDENT_AUTH_ENABLED')!=='1')return bad(503,'CONFIGURATION_REQUIRED');
+  if(input?.action==='parent-email-submit'){
+   if(req.query?.rc!=='test-site'||authorization||proofToken)return bad(403,'SIGN_IN_REFUSED');
+   const result=validateParentEmailSubmission(input);return reply(origin,result.http,result.body);
+  }
   if(['register','nickname-login','nickname-status','nickname-logout','nickname-progress-read','nickname-course-select','nickname-progress-save','nickname-quiz-start','nickname-quiz-submit'].includes(input?.action)){
    // S1 does not require Resend or a parent proof. Only the deployed QA candidate is intended for use.
    if(req.query?.rc!=='test-site')return bad(403,'SIGN_IN_REFUSED');
