@@ -53,7 +53,7 @@ export async function dispatchParentDeposit({input,db,crypto,clock,parentId,stud
  snap=await repo.read();s=snap.state;const current=deposits(s).find(x=>x.id===d.id);
  if(!current||current.providerId!==d.providerId||current.childId!==studentId||current.parentId!==parentId)return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
  if(current.status==="settled")return current.paymentId===paymentId?present(s):reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
- if(current.status!=="pending"||depositBalance(s,studentId,d.month).held!==0||deposits(s).some(x=>x.id!==d.id&&x.paymentId===paymentId))return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+ if(current.status!=="pending"||(depositBalance(s,studentId,d.month).held!==0||depositBalance(s,studentId,d.month).due!==0)||deposits(s).some(x=>x.id!==d.id&&x.paymentId===paymentId))return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
  if(!await authorized())return reply(401,"NOT_AUTHORIZED");
  const at=clock.now(),ledger=structuredClone(n4(s));appendLedger(ledger,o,d.month,"paid",digest(["deposit-charge",paymentId]),at);
  const saved=await repo.compareAndSet(snap.version,{...s,n4:ledger,deposits:deposits(s).map(x=>x.id===d.id?{...x,status:"settled",paymentId,eventKey:digest(["sandbox-deposit",d.id,d.providerId,paymentId]),paidAt:at}:x)});

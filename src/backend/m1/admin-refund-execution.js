@@ -17,7 +17,7 @@ export function createSandboxRefundProvider({apiKey,merchant,request}){
  const headers={"X-BUSINESS-API-KEY":apiKey,"Content-Type":"application/json",Accept:"application/json"};
  const base="https://api.sandbox.hit-pay.com/v1/";
  async function call(path,options){const r=await request(base+path,{...options,redirect:"error"});if(!r.ok)throw Error("SANDBOX_PROVIDER_UNCONFIRMED");return r.json();}
- return {async original(d){const p=await call("payment-requests/"+encodeURIComponent(d.providerId),{method:"GET",headers});const owners=[p.business_id,p.location?.business_id].filter(x=>x!=null);const q=p.payments?.[0];if(p.id!==d.providerId||!owners.length||owners.some(x=>x!==merchant)||p.status!=="completed"||String(p.currency).toUpperCase()!=="MYR"||!amount(p.amount)||p.payments?.length!==1||q?.id!==d.paymentId||q.status!=="succeeded"||String(q.currency).toUpperCase()!=="MYR"||!amount(q.amount))throw Error("ORIGINAL_PAYMENT_MISMATCH");return {refundedAmount:q.refunded_amount};},
+ return {async original(d){const p=await call("payment-requests/"+encodeURIComponent(d.providerId),{method:"GET",headers});const owners=[p.business_id,p.location?.business_id].filter(x=>x!=null);const q=p.payments?.[0];if(p.id!==d.providerId||p.reference_number!==d.id||!owners.length||owners.some(x=>x!==merchant)||p.status!=="completed"||String(p.currency).toUpperCase()!=="MYR"||!amount(p.amount)||p.payments?.length!==1||q?.id!==d.paymentId||q.status!=="succeeded"||String(q.currency).toUpperCase()!=="MYR"||!amount(q.amount))throw Error("ORIGINAL_PAYMENT_MISMATCH");return {refundedAmount:q.refunded_amount};},
  async create(paymentId,key){const p=await call("refund",{method:"POST",headers:{...headers,"Idempotency-Key":key},body:JSON.stringify({payment_id:paymentId,amount:50,send_email:"false"})});if(!id(p.id)||p.payment_id!==paymentId)throw Error("REFUND_UNCONFIRMED");return p.id;},
  async lookup(receiptId){return call("refund/"+encodeURIComponent(receiptId),{method:"GET",headers});}};
 }
@@ -59,7 +59,8 @@ export async function adminRefundExecute({input,db,clock,resolveStaff,refundProv
   snap=await repo.read();s=snap.state;const current=executions(s).find(y=>y.caseId===c.id);
   if(!current||current.paymentId!==x.paymentId||current.startedAt!==x.startedAt||current.receiptId&&current.receiptId!==receipt||executions(s).some(y=>y.caseId!==c.id&&y.receiptId===receipt))return fail("REFUND_RECEIPT_MISMATCH");
   const fresh=refundCases(s).find(y=>y.id===c.id);
-  if(fresh?.paidAt!==null)return current.receiptId===receipt?paid():fail("REFUND_RECEIPT_MISMATCH");
+  if(!fresh)return fail("REFUND_NOT_REVIEWABLE");
+  if(fresh.paidAt!==null)return current.receiptId===receipt?paid():fail("REFUND_RECEIPT_MISMATCH");
   if(!same(actor,await resolveStaff()))return fail("ADMIN_ACCESS_REQUIRED");
   if(current.receiptId===null){
    if(reconcile&&!verifiedRefund(await provider.lookup(receipt),c,receipt,clock.now(),x.startedAt))return fail("REFUND_SETTLEMENT_PENDING");
