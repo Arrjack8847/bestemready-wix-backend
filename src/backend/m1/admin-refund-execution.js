@@ -62,6 +62,7 @@ export async function adminRefundExecute({input,db,clock,resolveStaff,refundProv
   if(fresh?.paidAt!==null)return current.receiptId===receipt?paid():fail("REFUND_RECEIPT_MISMATCH");
   if(!same(actor,await resolveStaff()))return fail("ADMIN_ACCESS_REQUIRED");
   if(current.receiptId===null){
+   if(reconcile&&!verifiedRefund(await provider.lookup(receipt),c,receipt,clock.now(),x.startedAt))return fail("REFUND_SETTLEMENT_PENDING");
    const saved=await repo.compareAndSet(snap.version,{...s,refundExecutions:executions(s).map(y=>y.caseId===c.id?{...y,receiptId:receipt}:y)});
    if(saved.status==="conflict")continue;if(saved.status!=="committed")return fail("REFUND_EXECUTION_UNCONFIRMED");continue;
   }

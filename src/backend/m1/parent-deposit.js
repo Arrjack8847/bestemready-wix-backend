@@ -1,0 +1,64 @@
+// A9: verified parent-only deposit collection, fixed RM50 sandbox checkout.
+import {randomUUID} from "node:crypto";
+import {createSchedulingRepository} from "./booking/repository.js";
+import {deposits} from "./booking/deposit-state.js";
+import {n4,digest,appendLedger,depositBalance,monthlyNoShows} from "./booking/automation-state.js";
+import {POLICY,businessDay} from "./booking/policy.js";
+import {readInitialMembership} from "./membership-status.js";
+const id=x=>typeof x==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(x),amount=x=>["number","string"].includes(typeof x)&&/^50(?:\.0{1,2})?$/.test(String(x));
+const url=x=>{try{const u=new URL(x);return typeof x==="string"&&u.protocol==="https:"&&u.hostname==="securecheckout.sandbox.hit-pay.com"&&!u.username&&!u.password&&!u.port&&u.pathname.startsWith("/payment-request/");}catch{return false;}};
+const reply=(http,status,extra={})=>({http,body:{ok:http===200,status,...extra}});
+export function createSandboxDepositRequest({apiKey,request}){
+ if(typeof apiKey!=="string"||!apiKey.trim())throw Error("SANDBOX_CONFIG_REQUIRED");
+ return async reference=>{
+ if(!/^deposit-[a-f0-9-]{36}$/.test(reference))throw Error("INVALID_REFERENCE");
+ const r=await request("https://api.sandbox.hit-pay.com/v1/payment-requests",{method:"POST",headers:{"X-BUSINESS-API-KEY":apiKey,"X-Requested-With":"XMLHttpRequest","Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({amount:50,currency:"MYR",purpose:"BE STEM READY sandbox attendance deposit",reference_number:reference,allow_repeated_payments:"false",send_email:"false",send_sms:"false",expires_after:"30 mins"}),redirect:"error"});
+ if(!r.ok)throw Error("DEPOSIT_UNCONFIRMED");const p=await r.json();
+ if(!id(p.id)||!url(p.url)||p.reference_number!==reference||!amount(p.amount)||String(p.currency).toUpperCase()!=="MYR"||p.status!=="pending")throw Error("DEPOSIT_UNCONFIRMED");return {providerId:p.id,checkoutUrl:p.url};
+ };
+}
+export function verifyDeposit(d,o){
+ const p=o?.provider,merchant=o?.merchant,owners=[p?.business_id,p?.location?.business_id].filter(x=>x!=null),q=p?.payments?.[0];
+ if(!id(merchant)||!owners.length||owners.some(x=>x!==merchant)||p.id!==d.providerId||p.reference_number!==d.id||String(p.currency).toUpperCase()!=="MYR"||!amount(p.amount))return null;
+ if(p.status!=="completed"||p.payments?.length!==1||!id(q?.id)||q.status!=="succeeded"||String(q.currency).toUpperCase()!=="MYR"||!amount(q.amount)||!/^(0)(?:\.0{1,2})?$/.test(String(q.refunded_amount)))return null;
+ return q.id;
+}
+export async function dispatchParentDeposit({input,db,crypto,clock,parentId,studentId,accountId,authority,depositProviderFor,lookupFor}){
+ if(!["parent-deposit-status","parent-deposit-create","parent-deposit-verify"].includes(input?.action)||Object.keys(input).length!==1)return reply(400,"INVALID_INPUT");
+ try{
+ const repo=createSchedulingRepository({db,clock:clock.now}),o={childId:studentId,parentId};
+ const authorized=async()=>await authority()===parentId;
+ const eligible=async()=>{const m=await readInitialMembership({db,crypto,clock,studentId,accountId});return m.status==="active"&&await authorized();};
+ if(!await authorized())return reply(401,"NOT_AUTHORIZED");
+ const project=s=>{const month=businessDay(clock.now()).slice(0,7),b=depositBalance(s,studentId,month),d=deposits(s).find(x=>x.childId===studentId&&x.parentId===parentId&&x.status!=="settled"),required=monthlyNoShows(s,studentId,month)>=POLICY.noShowsBeforeDeposit&&b.held!==5000;return {month,required,held:b.held,due:b.due,deposit:d};};
+ async function present(s){if(!await authorized())return reply(401,"NOT_AUTHORIZED");const p=project(s),d=p.deposit;return reply(200,"DEPOSIT_STATUS",{deposit:{month:p.month,required:p.required,held:p.held,due:p.due,amountMinor:5000,currency:"MYR",status:d?d.status==="pending"&&url(d.checkoutUrl)?"pending":"reconciliation-required":p.held===5000?"held":p.required?"required":"clear",checkoutUrl:d?.status==="pending"&&url(d.checkoutUrl)?d.checkoutUrl:null}});}
+ let snap=await repo.read(),s=snap.state,p=project(s),d=p.deposit;
+ if(deposits(s).some(x=>x.childId===studentId&&x.parentId!==parentId)||n4(s).ledger.some(x=>x.childId===studentId&&x.parentId!==parentId))return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+ if(input.action==="parent-deposit-status")return present(s);
+ if(input.action==="parent-deposit-create"){
+ if(d||!p.required||p.due!==0)return present(s);
+ if(!await eligible())return reply(409,"MEMBERSHIP_REQUIRED");
+ const provider=await depositProviderFor();
+ d={id:"deposit-"+randomUUID(),...o,month:p.month,requestKey:digest(["a9-deposit",studentId,parentId,p.month,randomUUID()]),createdAt:clock.now(),status:"dispatching",amountMinor:5000,currency:"MYR",providerId:null,paymentId:null,eventKey:null,paidAt:null};
+ const saved=await repo.compareAndSet(snap.version,{...s,deposits:[...deposits(s),d]});if(saved.status!=="committed")return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+ if(!await eligible())return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+ const bound=await provider(d.id);
+ for(let i=0;i<4;i++){snap=await repo.read();s=snap.state;const current=deposits(s).find(x=>x.id===d.id);if(current?.status!=="dispatching")return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");if(!await authorized())return reply(401,"NOT_AUTHORIZED");
+ const result=await repo.compareAndSet(snap.version,{...s,deposits:deposits(s).map(x=>x.id===d.id?{...x,...bound,status:"pending"}:x)});if(result.status==="conflict")continue;if(result.status!=="committed")return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");return present((await repo.read()).state);}
+ return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+ }
+ if(!d||d.status!=="pending")return present(s);
+ const paymentId=verifyDeposit(d,await (await lookupFor())(d.providerId));if(!paymentId)return reply(409,"DEPOSIT_PAYMENT_UNVERIFIED");
+ for(let i=0;i<4;i++){
+ snap=await repo.read();s=snap.state;const current=deposits(s).find(x=>x.id===d.id);
+ if(!current||current.providerId!==d.providerId||current.childId!==studentId||current.parentId!==parentId)return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+ if(current.status==="settled")return current.paymentId===paymentId?present(s):reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+ if(current.status!=="pending"||depositBalance(s,studentId,d.month).held!==0||deposits(s).some(x=>x.id!==d.id&&x.paymentId===paymentId))return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+ if(!await authorized())return reply(401,"NOT_AUTHORIZED");
+ const at=clock.now(),ledger=structuredClone(n4(s));appendLedger(ledger,o,d.month,"paid",digest(["deposit-charge",paymentId]),at);
+ const saved=await repo.compareAndSet(snap.version,{...s,n4:ledger,deposits:deposits(s).map(x=>x.id===d.id?{...x,status:"settled",paymentId,eventKey:digest(["sandbox-deposit",d.id,d.providerId,paymentId]),paidAt:at}:x)});
+ if(saved.status==="conflict")continue;if(saved.status!=="committed")return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");return present((await repo.read()).state);
+ }
+ return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+ }catch{return reply(503,"DEPOSIT_RECONCILIATION_REQUIRED");}
+}
