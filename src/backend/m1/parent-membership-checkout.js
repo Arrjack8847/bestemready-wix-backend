@@ -45,7 +45,7 @@ export function createSandboxCheckoutSearch({apiKey,request}){
   const r=await request("https://api.sandbox.hit-pay.com/v1/payment-requests?"+query.toString(),{method:"GET",headers:{"X-BUSINESS-API-KEY":apiKey,"X-Requested-With":"XMLHttpRequest","Accept":"application/json","Content-Type":"application/x-www-form-urlencoded"},redirect:"error"});
   if(!r.ok)throw Error("SEARCH_UNCONFIRMED");
   const payload=await r.json(),rows=Array.isArray(payload)?payload:payload?.data;
-  if(!Array.isArray(rows)||rows.length>=100||rows.some(row=>!row||typeof row.reference_number!=="string"||!id(row.id)))throw Error("SEARCH_UNCONFIRMED");
+  if(!Array.isArray(rows)||rows.length>=100||rows.some(row=>!row||!(row.reference_number==null||typeof row.reference_number==="string")||!id(row.id)))throw Error("SEARCH_UNCONFIRMED");
   // Never infer absence from a partial or unrecognized page.
   if(!Array.isArray(payload)&&(payload.next_page_url||payload.links?.next||Number(payload.last_page??payload.meta?.last_page??1)>1||Number(payload.total??payload.meta?.total??rows.length)>rows.length))throw Error("SEARCH_UNCONFIRMED");
   const matches=rows.filter(row=>row.reference_number===reference);
