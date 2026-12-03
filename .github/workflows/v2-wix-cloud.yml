@@ -1,0 +1,70 @@
+name: V2 Wix cloud compilation and preview
+on:
+  push:
+    branches: [integration/v2-cloud-backend]
+    paths:
+      - 'src/backend/**'
+      - 'tests/**'
+      - 'scripts/v2-ci/**'
+      - 'package.json'
+      - 'wix.config.json'
+      - '.github/workflows/v2-wix-cloud.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wix-v2-dev-09d613aa
+  cancel-in-progress: false
+jobs:
+  compile-preview:
+    if: github.repository == 'Arrjack8847/bestemready-wix-backend' && github.ref == 'refs/heads/integration/v2-cloud-backend' && vars.WIX_PHASE2_RM0_RUNNERS == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Validate target and run isolated fixture tests
+        run: |
+          node scripts/v2-ci/guard.mjs
+          node --test tests/hitpay-sandbox-webhook.test.mjs tests/v2-*.test.mjs
+      - name: Check CLI authentication configuration
+        env:
+          WIX_CLI_API_KEY: ${{ secrets.WIX_CLI_API_KEY }}
+        run: |
+          if [ -z "$WIX_CLI_API_KEY" ]; then
+            echo "::error::WIX_CLI_API_KEY is missing or unavailable to this branch."
+            exit 1
+          fi
+      - name: Install existing Wix CLI dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Authenticate Wix CLI
+        env:
+          WIX_CLI_API_KEY: ${{ secrets.WIX_CLI_API_KEY }}
+        run: |
+          npm run wix -- login --api-key "$WIX_CLI_API_KEY"
+          npm run wix -- whoami
+          npm run wix -- sync-types
+          npm run wix -- preview --help
+          npm run wix -- publish --help
+      - name: Check branch head and reserve unique preview attempt
+        id: claim
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/v2-ci/claim-preview.mjs
+      - name: Create Wix cloud preview
+        if: steps.claim.outputs.claimed == 'true'
+        env:
+          CI: 'true'
+        run: |
+          npm run wix -- preview
+      - name: Record release boundary
+        if: steps.claim.outputs.claimed == 'true'
+        run: |
+          echo 'Wix preview completed; HTTP function runtime acceptance is NOT established.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Live publishing remains gated: do not use default-branch publish or retry an uncertain release.' >> "$GITHUB_STEP_SUMMARY"
