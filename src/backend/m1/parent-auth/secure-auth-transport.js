@@ -79,7 +79,15 @@ export function createPortalOtpMailer(env,recipient,request=fetch){
  return {async sendParentCode(email,code,ttlMs,challengeId){
   if(email!==recipient||!/^\d{6}$/.test(code)||ttlMs!==300000||!/^[a-f0-9]{32}$/.test(challengeId))throw Error("TEST_OTP_NOT_ALLOWED");
   const response=await request("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+env.RESEND_API_KEY,"Content-Type":"application/json","Idempotency-Key":"stem-parent-otp-"+challengeId},body:JSON.stringify({from:"BE STEM READY <"+sender+">",to:[recipient],subject:"Your STEM Makers Lab test verification code",text:"Your development verification code is "+code+". It expires in five minutes. Do not share it. Private test only."}),redirect:"error",cache:"no-store",signal:AbortSignal.timeout(10000)});
-  if(!response.ok){console.warn("M1_OTP_PROVIDER_REJECTED",{httpStatus:Number.isInteger(response.status)?response.status:0});throw Error("DELIVERY_UNCONFIRMED");}
+  if(!response.ok){
+   let body=null;try{body=await response.json();}catch{}
+   // Classify only; never log raw provider messages, recipient, key, or OTP.
+   const name=typeof body?.name==="string"?body.name:"";
+   const message=typeof body?.message==="string"?body.message.toLowerCase():"";
+   const category=/api key|authorization|bearer/.test(message)?"API_KEY_INVALID_OR_REJECTED":/domain|from address|sender/.test(message)?"SENDER_OR_DOMAIN":/idempotency/.test(message)?"IDEMPOTENCY":/user.agent/.test(message)?"USER_AGENT":/json|body|parse/.test(message)?"REQUEST_BODY":/recipient|email address/.test(message)?"RECIPIENT":name==="validation_error"?"VALIDATION_ERROR":body?"OTHER_PROVIDER_ERROR":"NON_JSON_RESPONSE";
+   console.warn("M1_OTP_PROVIDER_REJECTED",{httpStatus:Number.isInteger(response.status)?response.status:0,category});
+   throw Error("DELIVERY_UNCONFIRMED");
+  }
   const result=await response.json();
   if(typeof result?.id!=="string"||!result.id){console.warn("M1_OTP_PROVIDER_RECEIPT_INVALID");throw Error("DELIVERY_UNCONFIRMED");}
   console.info("M1_OTP_PROVIDER_ACCEPTED");
