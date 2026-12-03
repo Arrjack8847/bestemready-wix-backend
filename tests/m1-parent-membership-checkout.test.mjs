@@ -87,7 +87,7 @@ test("B4 absent or inconsistent evidence stays reserved without automatic creati
   const providerFor=async()=>async ref=>{reference=ref;creates++;throw Error("uncertain");};
   await dispatchParentCheckout({...f,input,providerFor});
   const recoverySearchFor=async()=>async()=>mode==="absent"?null:"test-1";
-  const lookupFor=async()=>async()=>evidence(reference,{url,allow_repeated_payments:false,status:"pending",payments:[],...(mode==="wrong-merchant"?{business_id:"other"}:mode==="wrong-reference"?{reference_number:"wrong"}:mode==="repeat"?{allow_repeated_payments:true}:mode==="expired"?{status:"expired"}:mode==="unsafe-url"?{url:"https://example.com/payment-request/test"}:{})});
+  const lookupFor=async()=>async()=>evidence(reference,{url,allow_repeated_payments:false,status:"pending",payments:[],...(mode==="wrong-merchant"?{business_id:"other"}:mode==="wrong-reference"?{reference_number:"wrong"}:mode==="repeat"?{allow_repeated_payments:true}:mode==="expired"?{status:"expired",payments:[{id:"uncertain-payment",status:"pending"}]}:mode==="unsafe-url"?{url:"https://example.com/payment-request/test"}:{})});
   assert.equal((await dispatchParentCheckout({...f,input:verification,providerFor,recoverySearchFor,lookupFor})).body.status,"RECONCILIATION_REQUIRED");
   assert.equal(creates,1);assert.equal([...f.rows.values()].filter(x=>x.stateJson&&JSON.parse(x.stateJson).status==="reserved").length,1);
  }
@@ -125,4 +125,39 @@ test("B5: merchant proof uses the same authenticated business list and exact req
   if(mode==="explicit-mismatch")assert.equal(calls.length,1);
  }
  assert.equal(validateEnrollmentPayment(reservation,{merchant,provider}).status,"PAYMENT_REVIEW_REQUIRED");
+});
+
+test("B5 terminal unpaid reservation is released only for explicit fresh creation, preserving original evidence",async()=>{
+ const f=setup();let reference,creates=0,searches=0;
+ const providerFor=async()=>async ref=>{creates++;if(creates===1){reference=ref;throw Error("uncertain");}assert.notEqual(ref,reference);return {providerId:"new-request",checkoutUrl:url};};
+ await dispatchParentCheckout({...f,input,providerFor});
+ const recoverySearchFor=async()=>async ref=>{assert.equal(ref,reference);searches++;return "test-1";};
+ const lookupFor=async()=>async()=>evidence(reference,{status:"expired",payments:[]});
+ const args={...f,providerFor,recoverySearchFor,lookupFor};
+ assert.equal((await dispatchParentCheckout({...args,input:verification})).body.status,"CHECKOUT_AVAILABLE");assert.equal(creates,1);
+ assert.equal((await dispatchParentCheckout({...args,input:{action:"parent-checkout-status"}})).body.status,"CHECKOUT_AVAILABLE");
+ const results=await Promise.all([dispatchParentCheckout({...args,input}),dispatchParentCheckout({...args,input})]);
+ assert.ok(results.some(x=>x.body.status==="PAYMENT_PENDING"));assert.equal(creates,2);
+ const records=[...f.rows.values()].filter(x=>x.stateJson).map(x=>JSON.parse(x.stateJson));
+ const archive=records.find(x=>x.scope==="m1-p5-closed-checkout-v1");
+ assert.equal(archive.reference,reference);assert.equal(archive.providerId,"test-1");assert.equal(archive.status,"expired");assert.equal(records.filter(x=>x.status==="bound").length,1);assert.ok(searches>=2);
+});
+test("B5 a terminal request with absent or nonempty payment history never unlocks a fresh checkout",async()=>{
+ for(const payments of [undefined,null,[{id:"paid",status:"succeeded"}],[{id:"pending",status:"pending"}]]){
+  const f=setup();let reference,creates=0;
+  const providerFor=async()=>async ref=>{reference=ref;creates++;throw Error("uncertain");};
+  await dispatchParentCheckout({...f,input,providerFor});
+  const args={...f,providerFor,recoverySearchFor:async()=>async()=>"test-1",lookupFor:async()=>async()=>evidence(reference,{status:"expired",payments})};
+  assert.equal((await dispatchParentCheckout({...args,input:verification})).body.status,"RECONCILIATION_REQUIRED");
+  assert.equal((await dispatchParentCheckout({...args,input})).body.status,"RECONCILIATION_REQUIRED");assert.equal(creates,1);
+ }
+});
+test("B5 revalidates terminal evidence before a fresh create",async()=>{
+ const f=setup();let reference,creates=0,payments=[];
+ const providerFor=async()=>async ref=>{reference=ref;creates++;throw Error("uncertain");};
+ await dispatchParentCheckout({...f,input,providerFor});
+ const args={...f,providerFor,recoverySearchFor:async()=>async()=>"test-1",lookupFor:async()=>async()=>evidence(reference,{status:"expired",payments})};
+ assert.equal((await dispatchParentCheckout({...args,input:verification})).body.status,"CHECKOUT_AVAILABLE");
+ payments=[{id:"late",status:"succeeded"}];
+ assert.equal((await dispatchParentCheckout({...args,input})).body.status,"RECONCILIATION_REQUIRED");assert.equal(creates,1);
 });
