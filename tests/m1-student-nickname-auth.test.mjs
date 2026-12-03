@@ -112,3 +112,24 @@ test("M5 unpaid or expired students cannot mutate learning but retain dashboard 
  assert.equal((await auth.dispatch(cmd,token)).body.status,"LEARNING_SESSION_REQUIRED");
  assert.equal((await auth.dispatch({action:"nickname-progress-read"},token)).http,200);
  });
+
+import {adminPinRecovery,parentPinRecovery} from "../src/backend/m1/pin-recovery.js";
+import {NOTICE_VERSION} from "../src/backend/m1/parent-auth/family-preview.js";
+import {nicknameRecordId as recoveryAccountId} from "../src/backend/m1/student-registration.js";
+test("A12 linked parent reset rotates credential version, revokes old sessions and preserves identity and progress",async()=>{
+ const f=setup(),nickname="RecoverQA",accountId=recoveryAccountId(nickname),pin="394827",newPin="739482";await registerStudent({...f,input:registration(nickname,pin)});grantTestMembership(f);
+ const a=f.rows.get("M1StudentAccounts/"+accountId),studentId=a.studentId,parentId="qa-j2-"+"a".repeat(64),consent={parentId,noticeVersion:NOTICE_VERSION,acceptedAt:new Date(f.time.value-1000).toISOString()};
+ f.rows.set("Children/"+studentId,{childId:studentId,parentId,accountStatus:"preview-test",stateVersion:"child-version"});f.rows.set("Parents/"+parentId,{parentId,accountStatus:"preview-test",emailVerified:true,email:parentId+"@example.invalid"});f.rows.set("PrivacyConsents/"+parentId+"-consent",consent);
+ const progressKey="M1StudentProgress/m1-"+studentId+"-robot",progress={fixture:"unchanged"};f.rows.set(progressKey,progress);const auth=realNicknameIdentity(f),old=(await auth.dispatch(login(nickname,pin))).body;
+ const actor={staffId:"staff-reviewer-00001",version:"v",permissions:["accounts:recover"]},admin=(input,staff=actor)=>adminPinRecovery({...f,input,resolveStaff:async()=>staff}),approve={action:"pin-recovery-approve",accountId,reason:"Verified parent requested assistance"};
+ const parent=(input,authority=async()=>parentId)=>parentPinRecovery({input,db:f.db,clock:f.clock,crypto:f.membershipCrypto,parentId,studentId,accountId,authority,studentCryptoFor:async()=>f.crypto});
+ assert.equal((await admin(approve,{...actor,permissions:[]})).status,"ADMIN_ACCESS_REQUIRED");assert.equal((await parent({action:"parent-pin-recovery-status"})).body.recovery.status,"none");
+ const approved=await admin(approve);assert.equal(approved.recovery.status,"approved");assert.equal((await admin(approve)).recovery.requestId,approved.recovery.requestId);
+ const cmd={action:"parent-pin-recovery-reset",requestId:approved.recovery.requestId,pin:newPin,confirmPin:newPin};
+ assert.equal((await parent(cmd,async()=>null)).http,401);assert.equal((await parent({...cmd,pin:"123456",confirmPin:"123456"})).body.status,"WEAK_PIN");
+ assert.equal((await parent({...cmd,requestId:"0".repeat(32)})).body.status,"RECOVERY_NOT_APPROVED");
+ f.time.value+=900000;assert.equal((await parent(cmd)).body.status,"RECOVERY_NOT_APPROVED");const renewed=await admin(approve);assert.notEqual(renewed.recovery.requestId,cmd.requestId);cmd.requestId=renewed.recovery.requestId;
+ assert.equal((await parent(cmd)).body.status,"PIN_RESET");assert.equal((await parent(cmd)).body.status,"PIN_RESET");assert.equal((await parent({action:"parent-pin-recovery-status"})).body.recovery.status,"completed");assert.equal((await auth.dispatch({action:"nickname-status"},old.studentToken)).body.status,"NOT_VERIFIED");assert.equal((await auth.dispatch(login(nickname,pin))).body.status,"SIGN_IN_REFUSED");assert.equal((await auth.dispatch(login(nickname,newPin))).body.student.id,studentId);
+ assert.deepEqual(f.rows.get(progressKey),progress);assert.equal(f.rows.get("M1StudentAccounts/"+accountId).registeredAt,a.registeredAt);assert.equal(JSON.stringify([...f.rows].filter(([k])=>k.startsWith("SandboxBillingState/a12-"))).includes(newPin),false);
+ const status=await admin({action:"pin-recovery-status",accountId});assert.equal(status.recovery.status,"completed");f.rows.delete("PrivacyConsents/"+parentId+"-consent");assert.equal((await admin(approve)).status,"FAMILY_LINK_REQUIRED");
+});
