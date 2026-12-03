@@ -6,11 +6,11 @@ const fail=status=>({ok:false,status});
 const exact=(x,ks)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===ks.length&&ks.every(k=>Object.hasOwn(x,k));
 const id=x=>typeof x==="string"&&/^s1-[a-f0-9]{64}$/.test(x);
 const nick=x=>typeof x==="string"&&/^[A-Za-z][A-Za-z0-9_-]{2,23}$/.test(x);
-function clean(a,now){
+export function clean(a,now){
  if(!a||!id(a.accountId)||a.accountStatus!=="preview-test"||!/^qa-j2-[a-f0-9]{64}$/.test(a.studentId??"")||!nick(a.nickname)||a.nicknameKey!==normalizeNickname(a.nickname)||nicknameRecordId(a.nicknameKey)!==a.accountId||!Number.isSafeInteger(a.registeredAt)||a.registeredAt<=0||a.registeredAt>now||!/^[a-f0-9]{32}$/.test(a.stateVersion??""))throw Error("INVALID_ACCOUNT");
  return {accountId:a.accountId,nickname:a.nickname,registeredAt:a.registeredAt};
 }
-const account=async(db,key)=>{const row=await db.get("M1StudentAccounts",key);if(!row||row.accountStatus!=="preview-test")return null;return {accountId:key,studentId:row.studentId,nickname:row.nickname,nicknameKey:row.nicknameKey,registeredAt:row.registeredAt,stateVersion:row.stateVersion,accountStatus:row.accountStatus};};
+export const account=async(db,key)=>{const row=await db.get("M1StudentAccounts",key);if(!row||row.accountStatus!=="preview-test")return null;return {accountId:key,studentId:row.studentId,nickname:row.nickname,nicknameKey:row.nicknameKey,registeredAt:row.registeredAt,stateVersion:row.stateVersion,accountStatus:row.accountStatus};};
 export async function dispatchAdminStudents({input,db,clock,resolveStaff,membershipCryptoFor}){
  const a=await resolveStaff();if(!a)return fail("ADMIN_ACCESS_REQUIRED");
  const still=async()=>{const b=await resolveStaff();return b?.staffId===a.staffId&&b.version===a.version;};
