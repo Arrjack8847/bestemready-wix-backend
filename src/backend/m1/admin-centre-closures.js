@@ -1,3 +1,4 @@
+import {equipmentConflict} from "./booking/equipment.js";
 import {instructorConflict} from "./booking/instructors.js";
 import {randomUUID} from "node:crypto";
 import {POLICY,DAY,dayStart,businessDay} from "./booking/policy.js";
@@ -25,7 +26,7 @@ export async function adminCentreClosures({input,db,clock,resolveStaff}){
   if(JSON.stringify(entries)===JSON.stringify(old))return {ok:true,status:"CENTRE_CLOSURES",closures:view(s,b,now)};
   if(conflictsWithClosures(s,entries,now))return fail("CLOSURE_CONFLICT");
   const next={...s,centreClosures:{revision:randomUUID(),entries,updatedAt:now,staffId:b.staffId}};
-  if(instructorConflict(next,now))return fail("CLOSURE_CONFLICT");
+  if(instructorConflict(next,now)||equipmentConflict(next,now))return fail("CLOSURE_CONFLICT");
   const result=await repo.compareAndSet(snap.version,next);if(result.status==="conflict")continue;if(result.status!=="committed")return fail("CLOSURE_UNCONFIRMED");
   const c=await resolveStaff();if(!same(a,c)||!canEdit(c))return fail("ADMIN_ACCESS_REQUIRED");
   return {ok:true,status:"CENTRE_CLOSURES",closures:view(next,c,clock.now())};
