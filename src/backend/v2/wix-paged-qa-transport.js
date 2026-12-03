@@ -1,7 +1,7 @@
 // QA-only immutable snapshot pages with one conditional publication pointer.
 // Staging pages never become business-visible until the exact head CAS succeeds.
 // No multi-item atomicity assumption, no garbage collection, no production authority.
-import {createHash,createHmac} from 'crypto';
+import {createHash,createHmac,randomUUID,timingSafeEqual} from 'crypto';
 import {requireQaRuntime} from './wix-qa-runtime.js';
 import {createWixRestTransport} from './wix-rest-transport.js';
 const collection='V2Phase2AuthorityShards',logicalCollection='V2ProviderAcceptance',logicalId='qa-v2-phase2-authority-20261203-001';
@@ -32,14 +32,32 @@ export function createPagedQaTransport({runtime,providerTimeFence=false}={}){
  }
  // The time-fenced head is a separate authority namespace; legacy readers cannot expose it.
  // Wix's own _updatedDate is observed on a consistent read, never taken from client input.
+ function descriptor(m){return {kind:'v2-paged-head-v1',sha256:m.sha256,bytes:m.bytes,pages:m.pages}}
+ function stamp(saved){
+  const s=saved._updatedDate?.$date;
+  return typeof s==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(s)?Date.parse(s):NaN;
+ }
+ function seal(m,f){
+  return digest('commit-time-fence-seal',[descriptor(m),f]);
+ }
+ function sealValid(m,f){
+  if(!f||!hex(f.seal))return false;
+  const {seal:proof,...fields}=f;
+  return timingSafeEqual(Buffer.from(proof,'hex'),Buffer.from(seal(m,fields),'hex'));
+ }
+ function attachFence(m,f){return {...descriptor(m),fence:{...f,seal:seal(m,f)}}}
+ function verifyFence(saved,m){
+  const f=m.fence;
+  if(!sealValid(m,f)||f.version!==saved.stateVersion)throw Error('MISSING_PROVIDER_TIME_FENCE');
+  return f;
+ }
  function verifyHead(saved){
   const m=manifest(saved);
   if(!providerTimeFence)return m;
-  const f=m.fence;
-  if(f?.kind==='initial'&&f.version===saved.stateVersion)return m;
-  if(f?.kind!=='commit'||f.version!==saved.stateVersion||!Number.isSafeInteger(f.notBefore)||!Number.isSafeInteger(f.notAfter)||f.notBefore>=f.notAfter)throw Error('MISSING_PROVIDER_TIME_FENCE');
-  const stamp=saved._updatedDate?.$date;
-  const at=typeof stamp==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(stamp)?Date.parse(stamp):NaN;
+  const f=verifyFence(saved,m);
+  if(f.kind==='initial'||f.kind==='recovery')return m;
+  if(f.kind!=='commit'||!Number.isSafeInteger(f.notBefore)||!Number.isSafeInteger(f.notAfter)||f.notBefore>=f.notAfter)throw Error('MISSING_PROVIDER_TIME_FENCE');
+  const at=stamp(saved);
   if(!Number.isSafeInteger(at)||at<f.notBefore||at>=f.notAfter)throw Error('PROVIDER_COMMIT_TIME_UNACCEPTED');
   return m;
  }
@@ -83,14 +101,17 @@ export function createPagedQaTransport({runtime,providerTimeFence=false}={}){
   });
   return row(head,next.stateVersion,{kind:'v2-paged-head-v1',sha256:hash(raw),bytes:raw.length,pages});
  }
- async function readStrong({collection:c,recordId:id,deadline,signal}){
-  check(c,id);const saved=await read(head,deadline,signal),m=verifyHead(saved);
+ async function snapshot(m,deadline,signal){
   const unique=[...new Set(m.pages)];
   const values=await boundedPages(unique,deadline,signal,p=>page(p,deadline,signal));
   const byId=new Map(unique.map((id,i)=>[id,values[i]]));
-  const buffers=m.pages.map(id=>byId.get(id));
-  const raw=Buffer.concat(buffers);if(raw.length!==m.bytes||hash(raw)!==m.sha256)throw Error('CORRUPT_PAGED_SNAPSHOT');
-  return {schemaVersion:1,stateVersion:saved.stateVersion,stateJson:raw.toString('utf8')};
+  const raw=Buffer.concat(m.pages.map(id=>byId.get(id)));
+  if(raw.length!==m.bytes||hash(raw)!==m.sha256)throw Error('CORRUPT_PAGED_SNAPSHOT');
+  return raw.toString('utf8');
+ }
+ async function readStrong({collection:c,recordId:id,deadline,signal}){
+  check(c,id);const saved=await read(head,deadline,signal),m=verifyHead(saved);
+  return {schemaVersion:1,stateVersion:saved.stateVersion,stateJson:await snapshot(m,deadline,signal)};
  }
  async function conditionalReplace({collection:c,recordId:id,expected,next,deadline,signal,beforePublish,authorizationWindow}){
   check(c,id);
@@ -111,7 +132,7 @@ export function createPagedQaTransport({runtime,providerTimeFence=false}={}){
     const f=await authorizationWindow();
     if(!f||!Number.isSafeInteger(f.notBefore)||!Number.isSafeInteger(f.notAfter)||f.notBefore>clock()||f.notAfter>deadline||clock()>=f.notAfter||f.notBefore>=f.notAfter)return {status:'denied'};
     const m=JSON.parse(staged.stateJson);
-    staged.stateJson=JSON.stringify({...m,fence:{kind:'commit',version:next.stateVersion,notBefore:f.notBefore,notAfter:f.notAfter}});
+    staged.stateJson=JSON.stringify(attachFence(m,{kind:'commit',version:next.stateVersion,notBefore:f.notBefore,notAfter:f.notAfter,priorVersion:latest.stateVersion,prior:descriptor(verifyHead(latest))}));
    }
    checkTime(deadline,signal);
    const result=await head.transport.conditionalReplace({collection,recordId:head.recordId,expected,next:staged,deadline,signal});
@@ -127,11 +148,33 @@ export function createPagedQaTransport({runtime,providerTimeFence=false}={}){
  // No fallback to the previous aggregate; no migration or deletion of existing rows.
  async function initializeReviewedSnapshot({initial,deadline,signal}){
   const staged=await stage(initial,deadline,signal);checkTime(deadline,signal);
-  if(providerTimeFence)staged.stateJson=JSON.stringify({...JSON.parse(staged.stateJson),fence:{kind:'initial',version:initial.stateVersion}});
+  if(providerTimeFence)staged.stateJson=JSON.stringify(attachFence(JSON.parse(staged.stateJson),{kind:'initial',version:initial.stateVersion}));
   const saved=await head.transport.initializeShard({collection,recordId:head.recordId,initial:staged,deadline,signal});
   const live=await readStrong({collection:logicalCollection,recordId:logicalId,deadline,signal});
   if(saved.status!=='created'||live.stateVersion!==initial.stateVersion||live.stateJson!==initial.stateJson)return {status:'existing',version:live.stateVersion};
   return {status:'created',version:live.stateVersion};
  }
- const t=Object.freeze({readStrong,conditionalReplace,initializeReviewedSnapshot});instances.add(t);return t;
+ // Explicit recovery of a proven late head only. Never restore a snapshot merely because a
+ // request timed out or a timestamp is absent. A new version prevents stale writers (ABA).
+ async function recoverLateHead({expectedRejectedVersion,deadline,signal}={}){
+  if(!providerTimeFence||!token(expectedRejectedVersion))return {status:'denied'};
+  try{
+   const saved=await read(head,deadline,signal),m=manifest(saved);
+   if(saved.stateVersion!==expectedRejectedVersion)return {status:'conflict'};
+   const f=verifyFence(saved,m),at=stamp(saved);
+   if(f.kind!=='commit'||!Number.isSafeInteger(at)||!Number.isSafeInteger(f.notBefore)||!Number.isSafeInteger(f.notAfter)||f.notBefore>=f.notAfter||at<f.notAfter||!token(f.priorVersion)||f.priorVersion===saved.stateVersion)return {status:'denied'};
+   // The sealed prior descriptor was captured from an independently validated previous head.
+   const previous=manifest(row(head,f.priorVersion,f.prior));
+   await snapshot(previous,deadline,signal);
+   const version=randomUUID();
+   const next=row(head,version,attachFence(previous,{kind:'recovery',version,priorVersion:f.priorVersion,rejectedVersion:saved.stateVersion}));
+   checkTime(deadline,signal);
+   const result=await head.transport.conditionalReplace({collection,recordId:head.recordId,expected:saved.stateVersion,next,deadline,signal});
+   if(result.status!=='committed')return result;
+   const verified=await read(head,deadline,signal);
+   if(verified.stateVersion!==version||verified.stateJson!==next.stateJson)return {status:'unconfirmed',version};
+   verifyHead(verified);return {status:'recovered',version,rejectedVersion:saved.stateVersion};
+  }catch{return {status:'unconfirmed'}}
+ }
+ const t=Object.freeze({readStrong,conditionalReplace,initializeReviewedSnapshot,recoverLateHead});instances.add(t);return t;
 }

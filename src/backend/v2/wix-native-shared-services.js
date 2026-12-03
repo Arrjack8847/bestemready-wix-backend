@@ -19,7 +19,7 @@ export async function prepareNativeSharedServices({runtime,context,resolveAdmiss
  required(policy,['selectApprovedConsent','resolvePeriod','resolveAdmin','initializeAcademic','resolveRecoverySnapshot','resolveDeviceSnapshot','resolveAdminSnapshot','resolveCentreAdminSnapshot','projectGrant','resolveVerifiedActivityEvidence','selectWaiter','observePayment']);
  if(!['authorization','student-start'].includes(policy.timerPolicy))throw Error('NATIVE_POLICY_REQUIRED:timerPolicy');
  required(providers?.parentCrypto,['sessionDigest']);required(providers?.studentCrypto,['hashPin','verifyPin','sessionDigest','sessionToken','rateDigest']);
- const store=createSharedQaRequestStore({runtime,context,resolveAdmission,storageMode});
+ const store=createSharedQaRequestStore({runtime,context,resolveAdmission,storageMode,resolveAuthorizationWindow:storageMode==='time-fenced-qa'?policy.resolveAuthorizationWindow:undefined});
  const consent=createNativeParentConsentAuthority({runtime,store,clock,crypto:providers.parentCrypto,selectApprovedConsent:policy.selectApprovedConsent});
  const crypto=providers.studentCrypto,dummyCredential=await crypto.hashPin('dummy','000000');
  // A global claim is obtained only after freshly resolving the parent proof against the same authority.

@@ -49,3 +49,19 @@ test('strict mode requires explicit policy cutoff and never writes without it',a
  const f=await setup();assert.throws(()=>createSharedQaRequestStore({runtime:f.runtime,context:{identity:'a',operation:'booking-create',requestId:'r1',expiresAt:now+2000},storageMode:'time-fenced-qa',resolveAdmission:()=>true}),/COMMIT_TIME_POLICY_REQUIRED/);
  const s=await f.strict.readStrong({collection,recordId,deadline:now+5000});assert.equal((await f.strict.conditionalReplace({collection,recordId,expected:s.stateVersion,next:make(empty(),'v2'),deadline:now+5000,beforePublish:()=>true})).status,'denied');assert.equal(f.puts(),0);
 });
+
+test('proven late head can be recovered without restoring stale version or acknowledging rejected receipt',async()=>{
+ const f=await setup(),s=await f.store.read();s.state.bookings.push({id:'rejected'});
+ f.setStamp(now+1000);assert.equal((await f.store.compareAndSet(s.version,s.state,'v1',()=>true)).status,'unconfirmed');
+ assert.equal((await f.strict.recoverLateHead({expectedRejectedVersion:'wrong',deadline:now+5000})).status,'conflict');
+ const recovery=await f.strict.recoverLateHead({expectedRejectedVersion:'v1',deadline:now+5000});assert.equal(recovery.status,'recovered');
+ const live=await f.store.read();assert.equal(live.state.bookings.length,0);assert.notEqual(live.version,'v0');assert.notEqual(live.version,'v1');assert.equal((await f.store.reconcile('v1')).status,'unconfirmed');
+ assert.equal((await f.strict.recoverLateHead({expectedRejectedVersion:'v1',deadline:now+5000})).status,'conflict');
+ assert.equal((await f.strict.conditionalReplace({collection,recordId,expected:'v0',next:make(empty(),'v3'),deadline:now+5000,beforePublish:()=>true})).status,'conflict');
+ f.setStamp(now+500);live.state.bookings.push({id:'accepted'});assert.equal((await f.store.compareAndSet(live.version,live.state,'v4',()=>true)).status,'committed');assert.equal((await f.store.read()).state.bookings[0].id,'accepted');
+});
+test('missing provider timestamp is not proof of a late commit and cannot trigger rollback',async()=>{
+ const f=await setup(),s=await f.store.read();s.state.bookings.push({id:'a'});f.omit();
+ assert.equal((await f.store.compareAndSet(s.version,s.state,'v1',()=>true)).status,'unconfirmed');
+ assert.equal((await f.strict.recoverLateHead({expectedRejectedVersion:'v1',deadline:now+5000})).status,'denied');assert.equal(f.puts(),1);
+});
