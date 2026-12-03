@@ -267,3 +267,20 @@ test("Recovery search tolerates unrelated null reference rows but still requires
   assert.equal(await search(reference),expected);
  }
 });
+
+test("Terminal omitted history is corroborated only by a complete empty exact sandbox charge page",async()=>{
+ const {terminalUnpaidHistory}=await import("../src/backend/m1/parent-payment-verification.js");
+ const reference="p5-"+"a".repeat(32),providerId="12345678-1234-1234-1234-123456789abc",merchant="merchant-1";
+ const provider={id:providerId,business_id:merchant,reference_number:reference,status:"expired",amount:"360.00",currency:"MYR"};
+ const empty={data:[],links:{next:null,prev:null},meta:{per_page:25,next_cursor:null,prev_cursor:null}};
+ for(const [page,expected] of [[empty,true],[{...empty,data:[{id:"existing"}]},false],[{...empty,links:{next:"more",prev:null}},false],[{...empty,meta:{...empty.meta,next_cursor:"more"}},false],[{data:[]},false],[{...empty,meta:{...empty.meta,total:1}},false]]){
+  let requests=0;
+  const lookup=createSandboxPaymentLookup({apiKey:"fixture",merchant,request:async(u,o)=>{
+   requests++;const x=new URL(u);assert.equal(x.origin,"https://api.sandbox.hit-pay.com");assert.equal(o.method,"GET");
+   if(x.pathname==="/v1/charges"){assert.equal(x.searchParams.get("payment_request_id"),providerId);assert.equal(x.searchParams.has("status"),false);return new Response(JSON.stringify(page));}
+   return new Response(JSON.stringify(provider));
+  }});
+  const observation=await lookup(providerId);assert.equal(terminalUnpaidHistory(observation),expected);assert.equal(observation.provider.payments,undefined);assert.equal(requests,2);
+  if(expected){assert.equal(terminalUnpaidHistory({...observation,provider:{...provider,payments:[{id:"payment"}]}}),false);assert.equal(terminalUnpaidHistory({...observation,provider:{...provider,reference_number:"different"}}),false);}
+ }
+});
