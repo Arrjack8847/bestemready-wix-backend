@@ -36,3 +36,40 @@ test('uncertain create denies, tampering never reaches storage',async()=>{
  m.loseReceipt();assert.equal((await a.reserve({envelope:e,identity:'fixture-parent'})).status,'reconciliation-required');
  assert.equal((await a.reserve({envelope:e,identity:'fixture-parent'})).status,'replay');
 });
+
+const sent={status:200,result:{ok:true,value:{status:'CODE_SENT'},version:'fixture-version',source:'native-wix'},setCookie:null};
+test('confirmed OTP outcome survives runtime recreation without a second admission',async()=>{
+ const m=mock(),a=createNativeInvocationLedger({runtime:await m.runtime(),key,revision,origin}),e=invoke();
+ const reservation=await a.reserve({envelope:e,identity:'fixture-parent'});
+ assert.equal(reservation.status,'reserved');
+ assert.equal(await a.complete({reservation,result:sent}),true);
+ const b=createNativeInvocationLedger({runtime:await m.runtime(),key,revision,origin});
+ assert.deepEqual(await b.reserve({envelope:invoke(),identity:'fixture-parent'}),{status:'recovered',result:sent});
+ assert.equal((await b.reserve({envelope:e,identity:'fixture-parent'})).status,'replay');
+ assert.equal((await b.reserve({envelope:invoke('fixture-1',{email:'other@example.com'}),identity:'fixture-parent'})).status,'conflict');
+ assert.ok(!JSON.stringify([...m.rows]).includes('fixture@example.com'));
+});
+test('untrusted outcome cannot be issued or recovered; uncertain commands stay held',async()=>{
+ const m=mock(),a=createNativeInvocationLedger({runtime:await m.runtime(),key,revision,origin});
+ const reservation=await a.reserve({envelope:invoke(),identity:'fixture-parent'});
+ assert.equal(await a.complete({reservation:{...reservation},result:sent}),false);
+ assert.equal(await a.complete({reservation,result:{...sent,setCookie:'secret-token'}}),false);
+ assert.equal(await a.complete({reservation,result:sent}),true);
+ for(const row of m.rows.values()){
+  if(row.stateJson?.includes('native-otp-delivery-outcome-v1')){
+   const value=JSON.parse(row.stateJson);value.version='forged';row.stateJson=JSON.stringify(value);
+  }
+ }
+ const b=createNativeInvocationLedger({runtime:await m.runtime(),key,revision,origin});
+ assert.equal((await b.reserve({envelope:invoke(),identity:'fixture-parent'})).status,'reconciliation-required');
+ assert.ok(!JSON.stringify([...m.rows]).includes('secret-token'));
+});
+test('lost outcome write receipt cannot authorize a repeated OTP send',async()=>{
+ const m=mock(),a=createNativeInvocationLedger({runtime:await m.runtime(),key,revision,origin});
+ const reservation=await a.reserve({envelope:invoke(),identity:'fixture-parent'});
+ m.loseReceipt();
+ assert.equal(await a.complete({reservation,result:sent}),false);
+ // Even if subsequent nonce admission fails ambiguously, no second effect is allowed.
+ const b=createNativeInvocationLedger({runtime:await m.runtime(),key,revision,origin});
+ assert.equal((await b.reserve({envelope:invoke(),identity:'fixture-parent'})).status,'reconciliation-required');
+});

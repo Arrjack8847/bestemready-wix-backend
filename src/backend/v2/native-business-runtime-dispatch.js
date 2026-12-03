@@ -56,7 +56,13 @@ export async function dispatchNativeWixBusiness(envelope){
   const runtime=await prepareNativeWixBusinessRuntime({envelope});
   const {clock,shardKey}=requireQaRuntime(runtime);
   const scope=createHmac('sha256',Buffer.from(shardKey,'hex')).update(JSON.stringify(['native-parent-session-scope-v1',input.email===null?'session':'challenge',input.email??input.actor??'anonymous'])).digest('hex');
-  const reservation=await createNativeInvocationLedger({runtime,key,revision,origin}).reserve({envelope,identity:scope});
+  const ledger=createNativeInvocationLedger({runtime,key,revision,origin});
+  const reservation=await ledger.reserve({envelope,identity:scope});
+  if(reservation.status==='recovered'){
+   const recovered=reservation.result;
+   if(acceptedAuthority(origin,Date.now()).expiresAt<=Date.now())return fail(503,'LIVE_AUTHORITY_NOT_ACCEPTED');
+   return reply(recovered.status,recovered.result,recovered.setCookie);
+  }
   if(reservation.status!=='reserved')return reservation.status==='conflict'?fail(409,'CONFLICT'):reservation.status==='denied'?fail(403,'FORBIDDEN'):fail(503,'RECONCILIATION_REQUIRED');
   const admittedAt=clock(),expiresAt=Math.min(envelope.at+30000,authority.expiresAt,admittedAt+30000);
   if(expiresAt<=admittedAt)return fail(503,'RECONCILIATION_REQUIRED');
@@ -75,6 +81,11 @@ export async function dispatchNativeWixBusiness(envelope){
   if(!active(clock()))return fail(503,'RECONCILIATION_REQUIRED');
   const result=await dispatchNativeParentSession({envelope,services});
   if(!active(clock()))return fail(503,'RECONCILIATION_REQUIRED');
+  // A completed OTP delivery must have a durable, authenticated outcome
+  // before success is returned. An uncertain receipt is never re-executed.
+  if(envelope.operation==='parent/otp/request'&&result.status===200){
+   if(!await ledger.complete({reservation,result})||!active(clock()))return fail(503,'RECONCILIATION_REQUIRED');
+  }
   return reply(result.status,result.result,result.setCookie);
  }catch{
   // Do not retry an uncertain provider or store effect. If the request remains
