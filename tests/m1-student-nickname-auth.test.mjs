@@ -17,3 +17,40 @@ test("S4 nickname dashboard is read only, scoped to authenticated student and re
 test("S5/S6: independent course records and durable lesson completion timestamps, no quiz or foreign account writes",async()=>{const f=setup();await registerStudent({...f,input:registration("Student01","394827")});await registerStudent({...f,input:registration("Student02","739482")});const auth=createNicknameIdentity(f),a=(await auth.dispatch(login("Student01","394827"))).body,b=(await auth.dispatch(login("Student02","739482"))).body;assert.equal((await auth.dispatch({action:"nickname-course-select",course:"robot"},a.studentToken)).http,200);assert.equal((await auth.dispatch({action:"nickname-course-select",course:"drone"},a.studentToken)).http,400);const projectId=catalog.learning[0],cmd={action:"nickname-progress-save",course:"robot",event:{kind:"finish",projectId,mode:"learning"}};assert.equal((await auth.dispatch(cmd,a.studentToken)).http,200);const first=f.time.value;f.time.value+=1000;assert.equal((await auth.dispatch(cmd,a.studentToken)).http,200);const snap=(await auth.dispatch({action:"nickname-progress-read"},a.studentToken)).body;assert.deepEqual(snap.courses[0].completedLessonIds,[projectId]);assert.equal(snap.courses[0].completionTimes["learning:"+projectId],first);assert.deepEqual(snap.courses[1].completedLessonIds,[]);assert.equal((await auth.dispatch({action:"nickname-progress-read"},b.studentToken)).body.courses[0].completedLessonIds.length,0);assert.equal((await auth.dispatch({...cmd,course:"drone"},a.studentToken)).http,400);assert.equal((await auth.dispatch({...cmd,studentId:b.student.id},a.studentToken)).http,400);assert.equal((await auth.dispatch({...cmd,event:{kind:"quiz",projectId,attemptId:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",score:5}},a.studentToken)).http,400);await auth.dispatch({action:"nickname-logout"},a.studentToken);assert.equal((await auth.dispatch(cmd,a.studentToken)).http,401);});
 
 test("S7 restores exact activity and mode after login on another session, preserves completion, rejects logged-out identity",async()=>{const f=setup();await registerStudent({...f,input:registration("Student01","394827")});const auth=createNicknameIdentity(f),a=(await auth.dispatch(login("Student01","394827"))).body,projectId=catalog.learning[0],nextId=catalog.learning[1];const save=(token,id,kind)=>auth.dispatch({action:"nickname-progress-save",course:"robot",event:{kind,projectId:id,mode:"learning"}},token);assert.equal((await save(a.studentToken,projectId,"finish")).http,200);assert.equal((await save(a.studentToken,nextId,"visit")).http,200);await auth.dispatch({action:"nickname-logout"},a.studentToken);const b=(await auth.dispatch(login("Student01","394827"))).body;assert.notEqual(a.studentToken,b.studentToken);const snap=(await auth.dispatch({action:"nickname-progress-read"},b.studentToken)).body.courses[0];assert.deepEqual(snap.resumeActivity,{projectId:nextId,mode:"learning",kind:"visit"});assert.deepEqual(snap.completedLessonIds,[projectId]);assert.equal((await auth.dispatch({action:"nickname-progress-read"},a.studentToken)).http,401);});
+
+import {getQuizBank} from "../src/backend/m1/quiz-bank-data.js";
+test("S10 independent devices share durable Robotics progress, resume and graded quiz history; logout only revokes its own token",async()=>{
+ const f=setup();await registerStudent({...f,input:registration("DeviceStudent","394827")});await registerStudent({...f,input:registration("OtherStudent","739482")});
+ const deviceA=createNicknameIdentity(f),deviceB=createNicknameIdentity(f),other=createNicknameIdentity(f);
+ const a=(await deviceA.dispatch(login("DeviceStudent","394827"))).body,b=(await deviceB.dispatch(login("devicestudent","394827"))).body,c=(await other.dispatch(login("OtherStudent","739482"))).body;
+ assert.equal(a.student.id,b.student.id);assert.notEqual(a.studentToken,b.studentToken);assert.notEqual(a.student.id,c.student.id);
+ const cmd=id=>({action:"nickname-progress-save",course:"robot",event:{kind:"finish",projectId:id,mode:"learning"}}),read={action:"nickname-progress-read"};
+ const [first,second]=catalog.learning.slice(0,2);
+ assert.equal((await deviceA.dispatch(cmd(first),a.studentToken)).http,200);
+ assert.deepEqual((await deviceB.dispatch(read,b.studentToken)).body.courses[0].completedLessonIds,[first]);
+ f.time.value+=1000;
+ assert.equal((await deviceB.dispatch(cmd(second),b.studentToken)).http,200);
+ const projectId="funny-cat",attemptId="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+ const start=await deviceA.dispatch({action:"nickname-quiz-start",projectId,attemptId},a.studentToken);
+ assert.equal(start.http,200);
+ const bank=getQuizBank(projectId),answers=Object.fromEntries(start.body.questions.map(q=>[q.id,bank.questions.find(x=>x.id===q.id).correctIndex]));
+ const submit={action:"nickname-quiz-submit",projectId,attemptId,answers};
+ assert.equal((await other.dispatch(submit,c.studentToken)).http,404);
+ assert.equal((await deviceB.dispatch(submit,b.studentToken)).body.result.correctCount,5);
+ const view=(await deviceA.dispatch(read,a.studentToken)).body.courses[0];
+ assert.deepEqual(view.completedLessonIds,[first,second]);assert.equal(view.resumeActivity.projectId,second);assert.equal(view.completionTimes["learning:"+first],1700000000000);assert.equal(view.quizResults.length,1);assert.equal(view.quizResults[0].verification,"server-verified");
+ assert.equal((await other.dispatch(read,c.studentToken)).body.courses[0].quizResults.length,0);
+ assert.equal((await deviceA.dispatch({action:"nickname-logout"},a.studentToken)).http,200);
+ assert.equal((await deviceA.dispatch(read,a.studentToken)).http,401);
+ assert.deepEqual((await deviceB.dispatch(read,b.studentToken)).body.courses[0],view);
+ f.time.value+=14400000;assert.equal((await deviceB.dispatch(read,b.studentToken)).http,401);
+ const restarted=createNicknameIdentity(f),fresh=(await restarted.dispatch(login("DeviceStudent","394827"))).body;
+ assert.deepEqual((await restarted.dispatch(read,fresh.studentToken)).body.courses[0],view);
+});
+test("S10 simultaneous completions on two sessions preserve both activities through conditional writes",async()=>{
+ const f=setup();await registerStudent({...f,input:registration("DeviceStudent","394827")});const x=createNicknameIdentity(f),y=createNicknameIdentity(f),a=(await x.dispatch(login("DeviceStudent","394827"))).body,b=(await y.dispatch(login("DeviceStudent","394827"))).body;
+ const ids=catalog.learning.slice(0,2),cmd=id=>({action:"nickname-progress-save",course:"robot",event:{kind:"finish",projectId:id,mode:"learning"}});
+ const results=await Promise.all([x.dispatch(cmd(ids[0]),a.studentToken),y.dispatch(cmd(ids[1]),b.studentToken)]);
+ for(let i=0;i<2;i++){assert.ok([200,409].includes(results[i].http));if(results[i].http===409)assert.equal((await (i?y:x).dispatch(cmd(ids[i]),i?b.studentToken:a.studentToken)).http,200);}
+ const r=await x.dispatch({action:"nickname-progress-read"},a.studentToken);assert.deepEqual([...r.body.courses[0].completedLessonIds].sort(),[...ids].sort());
+});
