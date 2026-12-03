@@ -6,7 +6,7 @@ import {C,readRenewalLedger,encodeRenewal} from "./membership-renewal-ledger.js"
 const exact=(x,keys)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const id=x=>typeof x==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 const reply=(http,status,extra={})=>({http,body:{ok:http===200,status,...extra}});
-export async function dispatchMembershipRenewal({input,initial,parentId,db,crypto,clock,authority,providerFor,lookupFor,allowedUrl}){
+export async function dispatchMembershipRenewal({input,initial,parentId,db,crypto,clock,authority,providerFor,lookupFor,recoverySearchFor,allowedUrl}){
  const create=input.action==="parent-renewal-create",verify=input.action==="parent-renewal-verify";
  if(create?(!exact(input,["action","accepted","expectedExpiresAt"])||input.accepted!==true||!Number.isSafeInteger(input.expectedExpiresAt)):!exact(input,["action"]))return reply(400,"INVALID_INPUT");
  if(initial?.status!=="verified"||initial.parentId!==parentId)return reply(409,"MEMBERSHIP_NOT_ENROLLED");
@@ -20,7 +20,7 @@ export async function dispatchMembershipRenewal({input,initial,parentId,db,crypt
  const account=await db.get("M1StudentAccounts",m.accountId);
  if(account?.studentId!==studentId||account.accountStatus!=="preview-test")return reply(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
  const read=()=>readRenewalLedger({db,crypto,initial:m});
- const state=await read();
+ let state=await read();
  const info=s=>({expiresAt:s.expiresAt,amountMinor:36000,currency:"MYR"});
  async function present(s,success="RENEWAL_AVAILABLE"){
   if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
@@ -34,10 +34,27 @@ export async function dispatchMembershipRenewal({input,initial,parentId,db,crypt
   return s.row?db.replaceIfVersion(C,s.key,s.row.stateVersion,next):db.insert(C,s.key,next);
  }
  if(verify){
-  const p=state.record.pending;
+  let p=state.record.pending;
   if(!p)return present(state,state.record.history.length?"RENEWAL_VERIFIED":"RENEWAL_AVAILABLE");
+  let observation;
+  if(p.status==="reserved"&&recoverySearchFor){
+   let recovered;
+   try{
+    const search=await recoverySearchFor(),providerId=await search(p.reference);
+    if(!id(providerId))return reply(409,"RECONCILIATION_REQUIRED");
+    observation=await (await lookupFor())(providerId);
+    const provider=observation?.provider,evidence=validateEnrollmentPayment({...p,providerId},observation);
+    if(!allowedUrl(provider?.url)||provider.allow_repeated_payments!==false||(!evidence.ok&&evidence.status!=="PAYMENT_PENDING"))return reply(409,"RECONCILIATION_REQUIRED");
+    recovered={...p,status:"bound",providerId,checkoutUrl:provider.url};
+   }catch{return reply(409,"RECONCILIATION_REQUIRED");}
+   if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
+   if(await save(state,{...state.record,pending:recovered})!==true)return reply(409,"RECONCILIATION_REQUIRED");
+   state=await read();
+   p=state.record.pending;
+   if(p?.reference!==recovered.reference||p.status!=="bound"||p.providerId!==recovered.providerId||p.checkoutUrl!==recovered.checkoutUrl)return reply(409,"RECONCILIATION_REQUIRED");
+  }
   if(p.status!=="bound"||!allowedUrl(p.checkoutUrl))return reply(409,"RECONCILIATION_REQUIRED");
-  let observation;try{observation=await (await lookupFor())(p.providerId);}catch{return reply(503,"PAYMENT_LOOKUP_UNAVAILABLE");}
+  if(!observation)try{observation=await (await lookupFor())(p.providerId);}catch{return reply(503,"PAYMENT_LOOKUP_UNAVAILABLE");}
   const evidence=validateEnrollmentPayment(p,observation);
   if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
   if(!evidence.ok)return evidence.status==="PAYMENT_PENDING"?present(state):reply(409,evidence.status);
