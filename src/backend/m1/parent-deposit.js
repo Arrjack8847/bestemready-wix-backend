@@ -24,7 +24,7 @@ export function verifyDeposit(d,o){
  if(p.status!=="completed"||!Array.isArray(p.payments)||p.payments.length!==1||!id(q?.id)||q.status!=="succeeded"||String(q.currency).toUpperCase()!=="MYR"||!amount(q.amount)||!/^(0)(?:\.0{1,2})?$/.test(String(q.refunded_amount)))return null;
  return q.id;
 }
-export async function dispatchParentDeposit({input,db,crypto,clock,parentId,studentId,accountId,authority,depositProviderFor,lookupFor}){
+export async function dispatchParentDeposit({input,db,crypto,clock,parentId,studentId,accountId,authority,depositProviderFor,lookupFor,recoverySearchFor}){
  if(!["parent-deposit-status","parent-deposit-create","parent-deposit-verify"].includes(input?.action)||Object.keys(input).length!==1)return reply(400,"INVALID_INPUT");
  try{
  const repo=createSchedulingRepository({db,clock:clock.now}),o={childId:studentId,parentId};
@@ -47,6 +47,38 @@ export async function dispatchParentDeposit({input,db,crypto,clock,parentId,stud
  for(let i=0;i<4;i++){snap=await repo.read();s=snap.state;const current=deposits(s).find(x=>x.id===d.id);if(current?.status!=="dispatching")return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");if(!await authorized())return reply(401,"NOT_AUTHORIZED");
  const result=await repo.compareAndSet(snap.version,{...s,deposits:deposits(s).map(x=>x.id===d.id?{...x,...bound,status:"pending"}:x)});if(result.status==="conflict")continue;if(result.status!=="committed")return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");return present((await repo.read()).state);}
  return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+ }
+ // Explicit verification can recover an interrupted POST from read-only provider evidence.
+ if(d?.status==="dispatching"&&recoverySearchFor){
+  const search=await recoverySearchFor(),providerId=await search(d.id);
+  if(!id(providerId))return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+  const observation=await (await lookupFor())(providerId),provider=observation?.provider;
+  if(!enrollmentMerchantConfirmed(observation)||provider.id!==providerId||provider.reference_number!==d.id||!amount(provider.amount)||String(provider.currency).toUpperCase()!=="MYR"||!url(provider.url)||provider.allow_repeated_payments!==false||(provider.status!=="pending"&&!verifyDeposit({...d,providerId},observation)))return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+  const original=d;
+  let recovered=false;
+  for(let i=0;i<4;i++){
+   snap=await repo.read();s=snap.state;
+   const current=deposits(s).find(x=>x.id===original.id);
+   if(!current||current.childId!==studentId||current.parentId!==parentId||current.requestKey!==original.requestKey||current.month!==original.month)return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+   if(!await authorized())return reply(401,"NOT_AUTHORIZED");
+   if(current.status==="settled")return current.providerId===providerId?present(s):reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+   if(current.status==="pending"){
+    if(current.providerId!==providerId||current.checkoutUrl!==provider.url)return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+    d=current;recovered=true;break;
+   }
+   if(current.status!=="dispatching")return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+   const result=await repo.compareAndSet(snap.version,{...s,deposits:deposits(s).map(x=>x.id===original.id?{...x,providerId,checkoutUrl:provider.url,status:"pending"}:x)});
+   if(result.status==="conflict")continue;
+   if(result.status!=="committed")return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+   snap=await repo.read();s=snap.state;
+   d=deposits(s).find(x=>x.id===original.id);
+   if(d?.providerId!==providerId||d.childId!==studentId||d.parentId!==parentId||d.requestKey!==original.requestKey||d.month!==original.month)return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+   if(d.status==="settled")return present(s);
+   if(d.status!=="pending"||d.checkoutUrl!==provider.url)return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+   recovered=true;break;
+  }
+  if(!recovered)return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+  if(provider.status==="pending")return present(s);
  }
  if(!d||d.status!=="pending")return present(s);
  const paymentId=verifyDeposit(d,await (await lookupFor())(d.providerId));if(!paymentId)return reply(409,"DEPOSIT_PAYMENT_UNVERIFIED");
