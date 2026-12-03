@@ -40,7 +40,7 @@ export function createSandboxMembershipRequest({apiKey,request}){
 export function createSandboxCheckoutSearch({apiKey,request}){
  if(typeof apiKey!=="string"||!apiKey.trim())throw Error("SANDBOX_CONFIG_REQUIRED");
  return async reference=>{
-  if(!/^p5-[a-f0-9]{32}$/.test(reference))throw Error("INVALID_REFERENCE");
+  if(!/^(p5|m4)-[a-f0-9]{32}$/.test(reference))throw Error("INVALID_REFERENCE");
   const query=new URLSearchParams({search:reference,per_page:"100",current_page:"1"});
   const r=await request("https://api.sandbox.hit-pay.com/v1/payment-requests?"+query.toString(),{method:"GET",headers:{"X-BUSINESS-API-KEY":apiKey,"X-Requested-With":"XMLHttpRequest","Accept":"application/json","Content-Type":"application/x-www-form-urlencoded"},redirect:"error"});
   if(!r.ok)throw Error("SEARCH_UNCONFIRMED");
@@ -120,7 +120,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
    return reply(200,"MEMBERSHIP_HISTORY",{history:result});
   }
-  if(renewal)return await dispatchMembershipRenewal({input,initial:decode(old),parentId,db,crypto,clock,authority,providerFor,lookupFor,allowedUrl:sandboxCheckoutUrl});
+  if(renewal)return await dispatchMembershipRenewal({input,initial:decode(old),parentId,db,crypto,clock,authority,providerFor,lookupFor,recoverySearchFor,allowedUrl:sandboxCheckoutUrl});
   // Terminal recovery is allowed only on authenticated, exact, unpaid expiry/cancellation evidence.
   async function inspectTerminal(reserved){
    const search=await recoverySearchFor(),providerId=await search(reserved.reference);
