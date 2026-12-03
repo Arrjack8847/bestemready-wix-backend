@@ -1,3 +1,4 @@
+import {closures} from "./booking/centre-closures.js";
 import {capacityWeek} from "./booking/centre-capacity.js";
 import {centreWeek,hoursForDay} from "./booking/centre-hours.js";
 // B3: use canonical schedule validation and the same seat count as booking creation.
@@ -17,7 +18,7 @@ export function projectAvailability(state,now,membership){
   }
   days.push({day,slots});
  }
- return {timeZone:POLICY.timeZone,activity:"robotics",capacity:POLICY.capacityPerActivity,advanceDays:POLICY.advanceDays,serverNow:now,membershipStatus:membership.status,days,...(state.centreHours?{operatingWeek:centreWeek(state)}:{}),...(state.centreCapacity?{capacityWeek:capacityWeek(state)}:{})};
+ return {timeZone:POLICY.timeZone,activity:"robotics",capacity:POLICY.capacityPerActivity,advanceDays:POLICY.advanceDays,serverNow:now,membershipStatus:membership.status,days,...(state.centreHours?{operatingWeek:centreWeek(state)}:{}),...(state.centreCapacity?{capacityWeek:capacityWeek(state)}:{}),...(state.centreClosures?{closures:closures(state).filter(e=>days.some(d=>d.day===e.day)).map(({day,hours})=>({day,hours}))}:{})};
 }
 export async function readBookingAvailability({db,crypto,clock,studentId,accountId}){
  const repo=createSchedulingRepository({db,clock:clock.now}),snapshot=await repo.read();
