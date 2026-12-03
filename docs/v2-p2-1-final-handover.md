@@ -1,0 +1,57 @@
+# P2.1 final implementation handover — 2026-12-03
+Status: SOURCE_PREPARED / EMAIL_QUOTA_CUTOVER_NOT_ACCEPTED / LIVE_AUTHORITY_NOT_ACCEPTED.
+No live release, quota migration, email, payment, key change, deployment deletion or alias mutation was performed.
+
+## Immutable implementation and evidence
+Backend compiled revision: 398bdd250267146e89e99125c38f5a999a2303f5; frontend compiled revision: 70771890c7df931444aedb7f80ba6288a632d8db.
+Wix [workflow 40](https://github.com/Arrjack8847/bestemready-wix-backend/actions/runs/47070873692): fixture tests, CLI configuration/authentication, revision stamp, preview reservation and Wix cloud preview succeeded; publication skipped.
+Backend [workflow 38](https://github.com/Arrjack8847/bestemready-wix-backend/actions/runs/47070308969): 13/13 fixture checks. Frontend [workflow 7](https://github.com/Arrjack8847/learn-build-robot/actions/runs/47070459704): 5/5 and React compile. These are not live email acceptance. Documentation-only closure requires no duplicate compilation.
+
+## Authenticated sender inventory
+Vercel team soe-min-khants-projects, project learn-build-robot (prj_qXbQqHaHWJGLkOtiwYctPrnZqupa). 37 READY deployments, 36 distinct source revisions; all known sender paths checked by immutable GitHub trees. 19 READY previews contain legacy OTP sender source; remaining 18 have no identified parent-auth/OTP sender paths, including production main 444ef54, ada73c0 and 927fd95. This is a source-path audit, not proof that all compiled functions or every possible external sender have been enumerated.
+Project Vercel Authentication is enabled for preview. Four original deployments remain READY with branch aliases; grouped runtime logs for each returned no paths in the queried 50-minute window. This is not evidence of endpoint retirement or inactivity over longer windows. Current project metadata has preview-wide RESEND_API_KEY, RESEND_TEST_RECIPIENT, RESEND_FROM_EMAIL, PARENT_AUTH_SECRET and WIX_DEV_DATA_API_KEY. No secret values retrieved or compared. Metadata cannot attest immutable deployment credential snapshots or Resend account/key identity. J2/J3 source explicitly limits OTP to private test recipients and fictional family flows; legacy Phase2 and the 15 further V2 previews use the conditional open-recipient quota handler. The 15 have identical handler blob 69709b611c07b8b8c2482d62fcb7e24d8b3d38ad. These are not needed by new V2 business architecture or the identified public LMS production source. Owner's continued need for historical QA workflows and ability to send live emails remain unconfirmed. Do not retire whole deployments or disable a required QA/payment/UI path merely because sender source exists.
+
+| Preview | Source | Deployment ID | Source finding |
+|---|---|---|---|
+| J2 | cee0dd8 | dpl_2frcoZ3kPqNURQQ1cxz8ecWQqGAQ | allowlisted, no shared global quota |
+| J3 | a24edec | dpl_ErbJhnBoSa5VgWgkoHHNSMRPQNye | allowlisted, no shared global quota |
+| Phase2 providers | 1e1927f | dpl_mu5Enb8iGm8tjLE5yZ4eoxHkmLqw | conditional quota |
+| Phase2 consolidated | 1e1927f | dpl_EKnMDJSveagNR5t2znvJ2HRrCSPm | conditional quota |
+| Phase1 foundation | 598bace | dpl_2Ga6BypoJc3enRPMR5b9BA9Pmqde | conditional quota source |
+| Phase1 foundation | be62fa6 | dpl_ZkeXXX5KkbmkAmRywgHLnUjonBBy | conditional quota source |
+| Phase1 foundation | dc599b3 | dpl_mGpAEDEkmu9VyajHHXt9rusqFK1h | conditional quota source |
+| Phase1 foundation | 44548b3 | dpl_FJHYoNMQXMrXkqCqrmEtNBMMjrJ2 | conditional quota source |
+| Phase1 foundation | 9b1c1ca | dpl_A9fm9zHeDjmsZcsuz9LrPsofP2Es | conditional quota source |
+| Phase1 foundation | 5f7eef8 | dpl_Eo9fWqh7kRxxSeMPradyJLkXKxJj | conditional quota source |
+| Phase1 foundation | 591d4c1 | dpl_5zXJj3FeaLiLbgPfLygTcSVdFw7d | conditional quota source |
+| Phase1 foundation | 494a977 | dpl_DNQtoJoWaTa5DPfb5npXaByG8dmK | conditional quota source |
+| Phase1 foundation | 69c92a4 | dpl_CaYZatj6ufMn7Fw3DeaVK2PkzTsJ | conditional quota source |
+| Phase1 foundation | 739c81e | dpl_8dZZZPPjRRStnpRvyy6jKbBfMQ7a | conditional quota source |
+| Onboarding fix | 196fbcb | dpl_GyxGXzgFkDDc1N42X3DUhxMGxEK3 | conditional quota source |
+| Admin | 9434751 | dpl_55cgzNz6eT6PkXjsMcF5TbvMpEHX | conditional quota source |
+| Student | 15f50e4 | dpl_ADoQViPZmuq5AHaDctZBfGiaSso1 | conditional quota source |
+| Learning | 7c970fc | dpl_Hg2vy9bfHSo4zd5UELey2FCDKktT | conditional quota source |
+| Backend | ec3fe02 | dpl_3h6mSjYJB5DCer3sokJQemsUC3H7 | conditional quota source |
+
+Original alias map:
+- J2: learn-build-robot-git-feat-j2-st-3ead4b-soe-min-khants-projects.vercel.app
+- J3: learn-build-robot-git-feat-j3-sa-dbdb50-soe-min-khants-projects.vercel.app
+- Phase2 providers: learn-build-robot-git-integratio-be5fc1-soe-min-khants-projects.vercel.app
+- Phase2 consolidated: learn-build-robot-git-integratio-d0479c-soe-min-khants-projects.vercel.app
+
+## Minimal cutover, single owner decision
+Prefer isolating only obsolete email sending, not the deployment or unrelated functionality. Confirm the legacy QA email paths can be retired, not their historic accounts, pages, payments or records. Inventory other Resend users and both Wix sites before changing any provider authority. Use Resend dashboard API-key identity/last-used metadata and provider request logs correlated with known approved delivery evidence; do not export raw credentials or send test messages to identify keys. Current authenticated connectors expose neither the historical credential binding nor Resend account logs; browser tab access was unavailable in this session. Owner can inspect https://resend.com/api-keys and https://resend.com/logs using the existing login. Identify the Wix key and all historical preview keys independently; names alone do not establish identity.
+If a legacy-only key is proven distinct from the Wix key and every required sender, prefer a verified reversible provider-side restriction if supported. Otherwise an explicitly approved permanent revocation of only that proven obsolete key would stop historical senders without deleting deployments. Revocation is NOT reversible with the same key; under no-new-credentials policy the rollback is to retain old previews with email disabled and keep Wix authority on hold, not to recreate or expose a credential. Do not revoke when sharing is possible or unidentified. For shared/unknown keys, preserve all keys and keep email hold until an independently verified non-destructive runtime access block covers every affected immutable deployment URL, or owner separately approves a change to constraints. Project-wide pause, removal of aliases, changing current env settings, or merely building a new branch do not safely isolate historical senders. Vercel documents that environment updates affect only new deployments (https://vercel.com/docs/environment-variables/managing-environment-variables) and each deployment retains its generated URL (https://vercel.com/docs/deployments/generated-urls). No verified per-deployment reversible disable control was available via the connected Vercel actions. Do not delete any deployment.
+If any legacy email path must remain required, defer cutover until it is routed through the same Wix admission without direct Resend access; no Vercel quota broker. Ensure new/redeployable V2 paths cannot regain direct provider access; coordinate removal of preview-only legacy provider env binding only after preserving required dependencies and obtaining owner approval, not as proof old deployments are disabled.
+Once independently proven that all competing sender paths are fenced, drain in-flight sends and uncertain responses, then observe a full 24-hour quiescent interval from the last possible legacy provider acceptance, with no sender reopening. This covers the fixed UTC global day/hour windows and rolling recipient hour/cooldown without copying keys, zeroing counters or creating overlapping authority. Preserve all existing native and legacy rows; retain ambiguous writes/claims and do not refund. If unable to prove quiescence, use a separately reviewed exact migration of active counters with no dual writers or stay blocked. Do not blindly retry ambiguous deliveries.
+After verified cutover, consolidate a reviewed source change to the existing requireNativeEmailCutover gate in wix-email-budget.js, bound to the independently accepted native runtime and verified cutover evidence; no env flag/caller assertion, no second quota authority. The current function deliberately always throws. It remains closed until evidence exists; successful compile does not open it. Rollback: first hold Wix live admission and drain native attempts, keep both sets of rows, never resume competing senders in the same active quota window; any authorized return to legacy delivery needs the same no-overlap/counter continuity proof. Keep existing public LMS deployment and aliases unchanged.
+
+## P2.2 integration contract
+- Use prepareWixProviders from wix-native-providers.js with the genuine native QA runtime, server-owned selectRecipient(request, normalizedEmail, action), protected review origin resolver and existing checkout dependencies. No Vercel requestPermit, sealed handoff, legacy Vercel auth secret, or acceptance flag.
+- prepareNativeSharedServices from wix-native-shared-services.js returns resolveOtp(request,email,action) and sessionAccess on the same consent.otpStore. Route authenticated POST parent/otp/request and parent/otp/verify through these; don't instantiate an alternate OTP store or call the historical handoff. Normalize email before input validation; bind request action, origin and body server-side; check authorization on both paths.
+- Request calls only requestCode(), after read-only quota eligibility, challenge digest persistence and durable one-use reservation. Verification calls only verifyCode(code); returns server-only token on success. Existing sessionAccess resolves/revokes the 300-second student-email-proof-v2 session; bridge may forward the authorized secure HttpOnly SameSite=Strict __Host-bsr-v2-parent-proof cookie, never OTP digest, raw token in response body or plaintext OTP. Consent remains separate and required.
+- Existing parent-http.js is fixture-only (scope isolated-local-test, source fixture); do not relabel it as live. Native business endpoint currently returns signed hold; P2.2 owns request admission and genuine native handler mounting. Preserve LIVE_AUTHORITY_NOT_ACCEPTED and EMAIL_QUOTA_CUTOVER_NOT_ACCEPTED.
+- Resend direct via Wix-only mailer, 25 global/hour, 60 global/day, 5 recipient/hour, 60s cooldown; shared Wix conditional CAS, no counter reset, no automatic retry or refund on uncertain provider response. Existing native namespace is V2NativeQa20261203; maintain namespace binding and existing claim key derivation. Historical fixtures remain for regression, not active routes.
+
+## P2.6 acceptance requirements
+Consolidated publication only: verify exact deployed revision, genuine Wix runtime and authorized business route; independently establish exclusive sender/continuity evidence before accepting cutover; verify real native quota/OTP/session behavior and non-delivery on denial using controlled, explicitly initiated test inbox; ensure existing production receiver and public LMS unchanged. Test no duplicate delivery under ambiguous outcomes; prove legacy immutable URLs cannot reach Resend. No real payment. Until then P2.1 is source-prepared with activation blockers, not certified live or full quota cutover acceptance.
