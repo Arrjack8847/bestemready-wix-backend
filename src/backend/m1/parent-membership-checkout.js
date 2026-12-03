@@ -86,6 +86,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    if(!row)return null;
    const p=JSON.parse(row.stateJson);
    if(row.environment!=="sandbox-qa"||typeof row.stateVersion!=="string"||p.scope!==scope||p.parentId!==parentId||p.amountMinor!==36000||p.currency!=="MYR"||p.termsVersion!==CHECKOUT_TERMS||!/^p5-[a-f0-9]{32}$/.test(p.reference)||!Number.isSafeInteger(p.createdAt)||p.createdAt>clock.now()||!["reserved","bound","verified"].includes(p.status)||(p.status!=="reserved"&&(!id(p.providerId)||!sandboxCheckoutUrl(p.checkoutUrl)))||(p.status==="verified"&&(!id(p.paymentId)||!Number.isSafeInteger(p.verifiedAt)||p.verifiedAt<p.createdAt||p.verifiedAt>clock.now())))throw Error("INVALID_CHECKOUT");
+   if(p.previousClosedReference!==undefined&&(!/^p5-[a-f0-9]{32}$/.test(p.previousClosedReference)||p.previousClosedReference===p.reference))throw Error("INVALID_CHECKOUT_HISTORY");
    return p;
   }
   const terminalProof=p=>p?.status==="reserved"&&p.terminalProof&&id(p.terminalProof.providerId)&&["expired","canceled"].includes(p.terminalProof.status)&&Number.isSafeInteger(p.terminalProof.observedAt)&&p.terminalProof.observedAt>=p.createdAt&&p.terminalProof.observedAt<=clock.now();
@@ -140,6 +141,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
     const evidence=validateEnrollmentPayment({...reserved,providerId},observation);
     if(evidence.status==="PAYMENT_NOT_COMPLETED"&&["expired","canceled"].includes(p?.status)&&Array.isArray(p.payments)&&p.payments.length===0){
      if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
+     if(terminalProof(reserved)){if(reserved.terminalProof.providerId!==providerId||reserved.terminalProof.status!==p.status)return reply(409,"RECONCILIATION_REQUIRED");return await present(old);}
      const next=encode({...reserved,terminalProof:{providerId,status:p.status,observedAt:clock.now()}});
      if(await db.replaceIfVersion(C,key,old.stateVersion,next)!==true)return reply(409,"RECONCILIATION_REQUIRED");
      const fresh=await db.get(C,key);
@@ -197,7 +199,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
   // Resolve configuration before reserving. One pending enrollment per parent. Never automatically retry a POST.
   const provider=await providerFor();
   if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
-  const p={scope,parentId,amountMinor:36000,currency:"MYR",termsVersion:CHECKOUT_TERMS,reference:"p5-"+crypto.newVersion(),createdAt:clock.now(),status:"reserved"};
+  const p={scope,parentId,amountMinor:36000,currency:"MYR",termsVersion:CHECKOUT_TERMS,reference:"p5-"+crypto.newVersion(),createdAt:clock.now(),status:"reserved",...(retry?{previousClosedReference:prior.reference}:{})};
   const reserved=encode(p);
   if((retry?await db.replaceIfVersion(C,key,old.stateVersion,reserved):await db.insert(C,key,reserved))!==true)return await present(await db.get(C,key));
   const saved=await db.get(C,key);
