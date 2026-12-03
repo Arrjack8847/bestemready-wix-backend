@@ -5,7 +5,7 @@ import {site,validBridgeKey} from './cloud-probe-protocol.js';
 import {verifyNativeBusinessInvocation} from './native-business-invocation.js';
 const hex=(v,n)=>typeof v==='string'&&v.length===n&&/^[a-f0-9]+$/.test(v);
 const exact=(v,keys)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
-const keys=['site','revision','origin','nonce','method','operation','requestId','requestSignature','status','result','cookieDigest'];
+const keys=['site','revision','origin','nonce','method','operation','requestId','requestSignature','serverNow','status','result','cookieDigest'];
 const failureStatus=Object.freeze({LIVE_AUTHORITY_NOT_ACCEPTED:503,EMAIL_QUOTA_CUTOVER_NOT_ACCEPTED:503,INVALID_INPUT:400,FORBIDDEN:403,UNAUTHENTICATED:401,RATE_LIMIT:429,POLICY_PENDING:503,PROVIDER_UNVERIFIED:503,RECONCILIATION_REQUIRED:503,CONFLICT:409});
 const cookieName='__Host-bsr-v2-parent-proof';
 const flags='; Path=/; Secure; HttpOnly; SameSite=Strict';
@@ -27,12 +27,12 @@ function validResult(envelope,status,result,setCookie){
 const mac=(key,value)=>createHmac('sha256',Buffer.from(key,'hex')).update(JSON.stringify(['v2-native-business-response-v1',keys.map(k=>value[k])])).digest('hex');
 export function signNativeBusinessResponse({key,envelope,status,result,setCookie=null,now=Date.now()}={}){
  if(!verifyNativeBusinessInvocation({key,envelope,revision:envelope?.revision,origin:envelope?.origin,now})||!validResult(envelope,status,result,setCookie))throw Error('INVALID_BUSINESS_RESPONSE');
- const value={site,revision:envelope.revision,origin:envelope.origin,nonce:envelope.nonce,method:envelope.method,operation:envelope.operation,requestId:envelope.requestId,requestSignature:envelope.signature,status,result,cookieDigest:cookieHash(setCookie)};
+ const value={site,revision:envelope.revision,origin:envelope.origin,nonce:envelope.nonce,method:envelope.method,operation:envelope.operation,requestId:envelope.requestId,requestSignature:envelope.signature,serverNow:now,status,result,cookieDigest:cookieHash(setCookie)};
  return {...value,signature:mac(key,value)};
 }
 export function verifyNativeBusinessResponse({key,envelope,response,status,setCookie=null,now=Date.now()}={}){
  try{
-  if(!validBridgeKey(key)||!verifyNativeBusinessInvocation({key,envelope,revision:envelope?.revision,origin:envelope?.origin,now})||!exact(response,[...keys,'signature'])||response.site!==site||response.requestSignature!==envelope.signature||response.status!==status||!hex(response.signature,64)||['revision','origin','nonce','method','operation','requestId'].some(k=>response[k]!==envelope[k])||!validResult(envelope,status,response.result,setCookie)||response.cookieDigest!==cookieHash(setCookie))return false;
+  if(!validBridgeKey(key)||!verifyNativeBusinessInvocation({key,envelope,revision:envelope?.revision,origin:envelope?.origin,now})||!exact(response,[...keys,'signature'])||response.site!==site||response.requestSignature!==envelope.signature||!Number.isSafeInteger(response.serverNow)||Math.abs(response.serverNow-envelope.at)>30000||Math.abs(now-response.serverNow)>30000||response.status!==status||!hex(response.signature,64)||['revision','origin','nonce','method','operation','requestId'].some(k=>response[k]!==envelope[k])||!validResult(envelope,status,response.result,setCookie)||response.cookieDigest!==cookieHash(setCookie))return false;
   return timingSafeEqual(Buffer.from(response.signature,'hex'),Buffer.from(mac(key,response),'hex'));
  }catch{return false;}
 }
