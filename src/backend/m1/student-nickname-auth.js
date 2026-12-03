@@ -45,6 +45,7 @@ export function createNicknameIdentity({db,crypto,clock,rate}){
   try{
    const resolveStudent=async()=>{const found=await readSession(token);return found?{role:"student",environment:"private-preview",studentId:found.account.studentId}:null;};
    if(input?.action==="nickname-course-select"&&exact(input,["action","course"])){
+    if(input.course!=="robot")return reply(400,"INVALID_INPUT");
     const result=await ensureStudentProgress({db,resolveStudent,course:input.course,newVersion:crypto.newVersion});
     return {http:result.ok?200:result.status==="INVALID_INPUT"?400:result.status==="STUDENT_AUTH_REQUIRED"?401:503,body:result};
    }

@@ -1,5 +1,6 @@
 import {randomBytes} from "crypto";
 import {ensureStudentProgress,PROGRESS_COLLECTION} from "./student-progress.js";
+import {readResumeActivity} from "./resume-activity.js";
 import {completionTimes} from "./completion-times.js";
 import {catalog} from "./student-progress-catalog.js";
 const learning=new Set(catalog.learning),building=new Set(catalog.building),reference=new Set(catalog.reference);
@@ -37,12 +38,14 @@ export async function saveLearningActivity({db,resolveStudent,course,event,clock
     if(event.mode==="learning"&&!lessons.has(event.projectId)){lessons.add(event.projectId);times["learning:"+event.projectId]=now;}
     if(event.mode==="building"&&building.has(event.projectId)&&!projects.has(event.projectId)){projects.add(event.projectId);times["building:"+event.projectId]=now;}
    }
-   const next={studentId,course,schemaVersion:1,stateVersion:newVersion(),completedLessonIds:[...lessons],currentLessonId:event.projectId,completedProjectIds:[...projects],quizResults:quizzes,completionTimes:times,completionPercent:Math.round(100*([...lessons].filter(x=>learning.has(x)).length+[...projects].filter(x=>building.has(x)).length)/(learning.size+building.size)),lastActivityAt:Math.max(row.lastActivityAt??0,now)};
+   readResumeActivity(row);
+   const resumeActivity=event.kind==="quiz"?null:{projectId:event.projectId,mode:event.mode,kind:event.kind};
+   const next={studentId,course,schemaVersion:1,stateVersion:newVersion(),completedLessonIds:[...lessons],currentLessonId:event.projectId,completedProjectIds:[...projects],quizResults:quizzes,completionTimes:times,...(resumeActivity?{resumeActivity}:{}),completionPercent:Math.round(100*([...lessons].filter(x=>learning.has(x)).length+[...projects].filter(x=>building.has(x)).length)/(learning.size+building.size)),lastActivityAt:Math.max(row.lastActivityAt??0,now)};
    if(!await recheck())return fail("STUDENT_AUTH_REQUIRED");
    const won=await db.replaceIfVersion(PROGRESS_COLLECTION,id,row.stateVersion,next);
    if(won===false)continue;if(won!==true)return fail("PROGRESS_UNAVAILABLE");
    const saved=await db.get(PROGRESS_COLLECTION,id);
-   if(saved?.studentId!==studentId||saved.course!==course||saved.stateVersion!==next.stateVersion||JSON.stringify(saved.completedLessonIds)!==JSON.stringify(next.completedLessonIds)||JSON.stringify(saved.completedProjectIds)!==JSON.stringify(next.completedProjectIds)||Object.keys(times).length!==Object.keys(completionTimes(saved)).length||Object.entries(times).some(([k,v])=>completionTimes(saved)[k]!==v))return fail("PROGRESS_CONFLICT");
+   if(saved?.studentId!==studentId||saved.course!==course||saved.stateVersion!==next.stateVersion||saved.currentLessonId!==next.currentLessonId||JSON.stringify(readResumeActivity(saved))!==JSON.stringify(resumeActivity)||JSON.stringify(saved.completedLessonIds)!==JSON.stringify(next.completedLessonIds)||JSON.stringify(saved.completedProjectIds)!==JSON.stringify(next.completedProjectIds)||Object.keys(times).length!==Object.keys(completionTimes(saved)).length||Object.entries(times).some(([k,v])=>completionTimes(saved)[k]!==v))return fail("PROGRESS_CONFLICT");
    if(!await recheck())return fail("STUDENT_AUTH_REQUIRED");
    return {ok:true,status:"PROGRESS_SAVED"};
   }
