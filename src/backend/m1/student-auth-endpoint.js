@@ -10,7 +10,7 @@ import {createStudentContext} from './student-auth/session-context.js';
 import {reserveIntegratedEmail} from './parent-auth/preview-email-budget.js';
 import {dispatchStudentAuth} from './student-auth-core.js';
 const getSecretValue=elevate(secrets.getSecretValue);
-const origins=new Set(['http://localhost:8000','http://127.0.0.1:8000','http://localhost:5173','http://127.0.0.1:5173']);
+const origins=new Set(['http://localhost:8000','http://127.0.0.1:8000','http://localhost:5173','http://127.0.0.1:5173','https://turbo-acorn-4jv4xq747rpgc7xqj-8000.app.github.dev']);
 const header=(request,name)=>{const values=Object.entries(request.headers||{}).filter(([k])=>k.toLowerCase()===name).map(([,v])=>v);return values.length===1&&typeof values[0]==='string'?values[0]:'';};
 const cors=origin=>origins.has(origin)?{'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type, Authorization, X-BSR-Student-Proof','Vary':'Origin'}:{};
 const reply=(origin,status,body)=>response({status,headers:{...cors(origin),'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'},body:JSON.stringify(body)});
