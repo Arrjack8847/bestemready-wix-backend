@@ -10,14 +10,17 @@ import {createLearningService} from './v2-learning-ledger.js';
 import * as contracts from './contracts.js';
 import {createPhase2NicknameClaims} from './wix-nickname-claims.js';
 import {createPhase2SettlementClaims} from './wix-settlement-claims.js';
+import {createNativeSettlementReader} from './native-settlement-reader.js';
 import {verifiedPaymentEvent} from './payment-inbox.js';
 const validToken=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{43}$/.test(x);
 const required=(obj,names)=>{for(const name of names)if(typeof obj?.[name]!=='function')throw Error('NATIVE_POLICY_REQUIRED:'+name)};
 function cookie(request){const rows=(request?.headers?.get('cookie')??'').split(';').map(x=>x.trim()).filter(x=>x.startsWith('__Host-bsr-v2-student='));const v=rows.length===1?rows[0].slice('__Host-bsr-v2-student='.length):'';return validToken(v)?v:null;}
-export async function prepareNativeSharedServices({runtime,context,resolveAdmission,providers,policy,storageMode}={}){
+export async function prepareNativeSharedServices({runtime,context,resolveAdmission,providers,policy,storageMode,getSecretValue}={}){
  const {clock,profile}=requireQaRuntime(runtime);
  storageMode??=profile.id==='legacy-fixture'?'paged-qa':'time-fenced-qa';
- required(policy,['selectApprovedConsent','resolvePeriod','resolveAdmin','initializeAcademic','resolveRecoverySnapshot','resolveDeviceSnapshot','resolveAdminSnapshot','resolveCentreAdminSnapshot','projectGrant','resolveVerifiedActivityEvidence','selectWaiter','observePayment']);
+ required(policy,['selectApprovedConsent','resolvePeriod','resolveAdmin','initializeAcademic','resolveRecoverySnapshot','resolveDeviceSnapshot','resolveAdminSnapshot','resolveCentreAdminSnapshot','projectGrant','resolveVerifiedActivityEvidence','selectWaiter']);
+ if(profile.id==='legacy-fixture')required(policy,['observePayment']);
+ else if(typeof getSecretValue!=='function')throw Error('NATIVE_PROVIDER_SECRET_RESOLVER_REQUIRED');
  if(!['authorization','student-start'].includes(policy.timerPolicy))throw Error('NATIVE_POLICY_REQUIRED:timerPolicy');
  required(providers?.parentCrypto,['sessionDigest']);required(providers?.studentCrypto,['hashPin','verifyPin','sessionDigest','sessionToken','rateDigest']);
  const store=createSharedQaRequestStore({runtime,context,resolveAdmission,storageMode,resolveAuthorizationWindow:storageMode==='time-fenced-qa'?policy.resolveAuthorizationWindow:undefined});
@@ -38,8 +41,9 @@ export async function prepareNativeSharedServices({runtime,context,resolveAdmiss
   if((await store.read()).version!==snap.version)return null;
   return observation;
  }
- const settlements=createPhase2SettlementClaims({runtime,resolveVerifiedSettlement:observePayment});
- const accounts=createAccountService({store,crypto,clock,newId:randomUUID,limits:policy.limits,dummyCredential,resolveParentProof:consent.resolveParentProof,resolveParentProofSnapshot:consent.resolveProofSnapshot,observePayment,resolvePeriod:policy.resolvePeriod,resolveAdmin:policy.resolveAdmin,initializeAcademic:policy.initializeAcademic,resolveRecoverySnapshot:policy.resolveRecoverySnapshot,requireCheckoutReceipt:true,requireVerifiedPaymentEvent:true,requireNicknameClaim:true,reserveNickname:input=>claims.reserve(input),requireSettlementClaim:true,reserveSettlement:input=>settlements.reserve(input)});
+ const nativeReader=profile.id==='legacy-fixture'?undefined:createNativeSettlementReader({runtime,store,getSecretValue});
+ const settlements=createPhase2SettlementClaims({runtime,resolveVerifiedSettlement:observePayment,nativeReader});
+ const accounts=createAccountService({store,crypto,clock,newId:randomUUID,limits:policy.limits,dummyCredential,resolveParentProof:consent.resolveParentProof,resolveParentProofSnapshot:consent.resolveProofSnapshot,observePayment,observePaymentEvidence:nativeReader?nativeReader.observe:undefined,resolvePeriod:policy.resolvePeriod,resolveAdmin:policy.resolveAdmin,initializeAcademic:policy.initializeAcademic,resolveRecoverySnapshot:policy.resolveRecoverySnapshot,requireCheckoutReceipt:true,requireVerifiedPaymentEvent:true,requireNicknameClaim:true,reserveNickname:input=>claims.reserve(input),requireSettlementClaim:true,reserveSettlement:input=>settlements.reserve(input)});
  const resolveSnapshot=(request,state,now)=>{
   const t=cookie(request);if(!t||!Number.isSafeInteger(now))return null;
   const digest=crypto.sessionDigest(t),sessions=state.sessions.filter(x=>x.digest===digest&&!x.revoked&&now<x.expiresAt);

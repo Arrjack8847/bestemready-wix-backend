@@ -10,7 +10,7 @@ const pin=x=>typeof x==="string"&&/^\d{6}$/.test(x);
 const time=x=>Number.isSafeInteger(x)&&x>0;
 const clone=x=>JSON.parse(JSON.stringify(x));
 function nickname(x){if(typeof x!=="string")throw Error("INVALID_NICKNAME");const n=x.normalize("NFKC").trim().toLowerCase();if(!n||n.length>80||/[\u0000-\u001f\u007f]/.test(n))throw Error("INVALID_NICKNAME");return n}
-function createAccountService({store,crypto,resolveParentProof,observePayment,clock,newId,limits,resolvePeriod,dummyCredential,resolveAdmin,initializeAcademic,resolveRecoverySnapshot,requireCheckoutReceipt=false,requireVerifiedPaymentEvent=false,resolveParentProofSnapshot,requestMutation,deriveSessionToken,reserveNickname,requireNicknameClaim=false,reserveSettlement,requireSettlementClaim=false}){
+function createAccountService({store,crypto,resolveParentProof,observePayment,clock,newId,limits,resolvePeriod,dummyCredential,resolveAdmin,initializeAcademic,resolveRecoverySnapshot,requireCheckoutReceipt=false,requireVerifiedPaymentEvent=false,resolveParentProofSnapshot,requestMutation,deriveSessionToken,reserveNickname,requireNicknameClaim=false,reserveSettlement,requireSettlementClaim=false,observePaymentEvidence}){
  if(![limits?.global,limits?.nickname,limits?.windowMs,limits?.sessionMs].every(n=>Number.isSafeInteger(n)&&n>0)||!dummyCredential)throw Error("CONFIG_REQUIRED");
  if(requireSettlementClaim&&(requireCheckoutReceipt!==true||requireVerifiedPaymentEvent!==true||typeof reserveSettlement!=='function'))throw Error('VERIFIED_SETTLEMENT_CLAIM_REQUIRED');
  // This isolated server adapter requires strong CAS and authenticated evidence adapters.
@@ -60,11 +60,19 @@ function createAccountService({store,crypto,resolveParentProof,observePayment,cl
   if(!id(attemptId))return fail("INVALID_REQUEST");
   // observePayment is the authenticated, server-only one-off sandbox reconciler.
   // It MUST verify merchant, signature/provider lookup, request binding and settlement.
-  let o;try{o=await observePayment(attemptId)}catch{return fail("PROVIDER_UNVERIFIED")}
+  let o,candidate;try{if(observePaymentEvidence){candidate=await observePaymentEvidence(attemptId);o=candidate?.observation;}else o=await observePayment(attemptId)}catch{return fail("PROVIDER_UNVERIFIED")}
   if(!o||o.environment!=="sandbox"||o.kind!=="manual-membership"||o.authenticated!==true||o.state!=="succeeded"||o.refundedMinor!==0||o.currency!=="MYR"||!id(o.providerRef)||!id(o.evidenceRef)||!time(o.paidAt))return fail("PROVIDER_UNVERIFIED");
   return tx('reconcile-payment',[attemptId,o],async(s,now)=>{
    const a=s.attempts.find(x=>x.id===attemptId);if(!a||o.attemptId!==a.id||o.studentId!==a.studentId||o.parentId!==a.parentId||o.amountMinor!==a.amountMinor||o.paidAt>now)return read(fail("PROVIDER_UNVERIFIED"));
    if((requireCheckoutReceipt===true||requireVerifiedPaymentEvent===true)&&!verifyCheckoutSettlement(s,a,o))return read(fail('PROVIDER_UNVERIFIED'));
+   // Native reconciliation imports only server-verified evidence into the same mutation as credit.
+   if(observePaymentEvidence){
+    const e=candidate?.evidence;
+    if(!e||e.eventKey!==o.evidenceRef||e.state!=='pending'||e.environment!=='sandbox'||e.businessId!==o.businessId||e.operationId!==o.checkoutOperationId||e.checkoutProviderRef!==o.checkoutProviderRef||!time(e.receivedAt))return read(fail('PROVIDER_UNVERIFIED'));
+    const hits=(s.paymentInbox??[]).filter(x=>x.eventKey===e.eventKey);
+    if(hits.length>1||hits.length===1&&['environment','businessId','operationId','checkoutProviderRef','receivedAt'].some(k=>hits[0][k]!==e[k]))return read(fail('CONFLICT'));
+    if(!hits.length){s.paymentInbox??=[];s.paymentInbox.push(clone(e));}
+   }
    const event=requireVerifiedPaymentEvent===true?verifiedPaymentEvent(s,a,o):null;
    if(requireVerifiedPaymentEvent===true&&!event)return read(fail('PROVIDER_UNVERIFIED'));
    const prior=s.payments.find(x=>x.providerRef===o.providerRef||x.attemptId===a.id);

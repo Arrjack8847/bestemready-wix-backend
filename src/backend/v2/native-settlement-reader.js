@@ -12,6 +12,8 @@ const zero=x=>x===0||x==='0'||x==='0.00';
 const currency=x=>typeof x==='string'&&x.toUpperCase()==='MYR';
 const epoch=x=>{const s=typeof x==='string'?x:x?.$date;return typeof s==='string'&&/\dT\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(s)?Date.parse(s):NaN};
 const merchantMatches=(row,merchant)=>{const owners=[row?.business_id,row?.location?.business_id].filter(x=>x!=null);return owners.length>0&&owners.every(x=>x===merchant)};
+const genuineReaders=new WeakMap();
+export function requireNativeSettlementReader(runtime,reader){if(genuineReaders.get(reader)!==runtime)throw Error('NATIVE_SETTLEMENT_READER_REQUIRED');return reader;}
 export function createNativeSettlementReader({runtime,store,getSecretValue}={}){
  const {profile,apiKey,request,clock}=requireQaRuntime(runtime);
  if(profile!==nativeQaProfile||typeof store?.read!=='function'||typeof getSecretValue!=='function')throw Error('NATIVE_SETTLEMENT_READER_REQUIRED');
@@ -19,7 +21,7 @@ export function createNativeSettlementReader({runtime,store,getSecretValue}={}){
   const r=await request(url,{method:body===undefined?'GET':'POST',headers:{...headers,Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
   if(!r.ok||r.redirected)throw Error('SETTLEMENT_READ_UNCONFIRMED');return r.json();
  }
- return Object.freeze({async observe(attemptId){
+ const reader=Object.freeze({async observe(attemptId){
   try{
    if(!token(attemptId))return null;
    const snap=await store.read(),s=snap.state,attempts=s.attempts.filter(a=>a.id===attemptId),effects=(s.providerEffects??[]).filter(x=>x.key==='checkout:'+attemptId&&x.kind==='checkout'&&x.state==='accepted');
@@ -50,5 +52,5 @@ export function createNativeSettlementReader({runtime,store,getSecretValue}={}){
    if(!verifyCheckoutSettlement(s,a,observation)||!verifyNativeSettlementIsolation({namespace:profile.id,merchantId:merchant,attempt:a,checkout:e,evidence:candidate,observation})||(await store.read()).version!==snap.version)return null;
    return {observation,evidence:candidate};
   }catch{return null}
- }});
+ }});genuineReaders.set(reader,runtime);return reader;
 }
