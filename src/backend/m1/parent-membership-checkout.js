@@ -1,3 +1,4 @@
+import {cancelParentBooking} from "./booking/cancel-booking.js";
 import {readUpcomingBookings} from "./booking/upcoming-bookings.js";
 import {createParentBooking} from "./booking/create-booking.js";
 import {readBookingAvailability} from "./booking-availability.js";
@@ -33,9 +34,10 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
  try{
   const availability=input?.action==="parent-booking-availability";
   const booking=input?.action==="parent-booking-create";
+  const cancellation=input?.action==="parent-booking-cancel";
   const upcoming=input?.action==="parent-booking-upcoming";
-  const history=input?.action==="parent-membership-history"||availability||booking||upcoming;
-  if(history&&!booking&&!exact(input,["action"]))return reply(400,"INVALID_INPUT");
+  const history=input?.action==="parent-membership-history"||availability||booking||upcoming||cancellation;
+  if(history&&!booking&&!cancellation&&!exact(input,["action"]))return reply(400,"INVALID_INPUT");
   const renewal=["parent-renewal-status","parent-renewal-create","parent-renewal-verify"].includes(input?.action);
   const details=input?.action==="parent-student-details";
   const enrollment=input?.action==="parent-student-enroll";
@@ -71,6 +73,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    const account=await db.get("M1StudentAccounts",m.accountId);
    if(account?.studentId!==studentId||account.accountStatus!=="preview-test")return reply(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
    if(upcoming){const bookings=await readUpcomingBookings({db,clock,studentId,accountId:m.accountId,parentId});if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");return reply(200,"UPCOMING_BOOKINGS",{bookings});}
+   if(cancellation)return await cancelParentBooking({input,db,clock,parentId,studentId,accountId:m.accountId,authority});
    if(booking)return await createParentBooking({input,db,crypto,clock,parentId,studentId,accountId:m.accountId,authority});
    if(availability){const result=await readBookingAvailability({db,crypto,clock,studentId,accountId:m.accountId});if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");return reply(200,"BOOKING_AVAILABILITY",{availability:result});}
    const result=await readMembershipHistory({db,crypto,clock,studentId,accountId:m.accountId});
