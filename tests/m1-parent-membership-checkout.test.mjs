@@ -284,3 +284,12 @@ test("Terminal omitted history is corroborated only by a complete empty exact sa
   if(expected){assert.equal(terminalUnpaidHistory({...observation,provider:{...provider,payments:[{id:"payment"}]}}),false);assert.equal(terminalUnpaidHistory({...observation,provider:{...provider,reference_number:"different"}}),false);}
  }
 });
+
+test("Sandbox checkout URL validation works without a runtime URL constructor and rejects live or ambiguous destinations",async()=>{
+ const {sandboxCheckoutUrl,sandboxCheckoutUrlFinding}=await import("../src/backend/m1/parent-membership-checkout.js");
+ const good="https://securecheckout.sandbox.hit-pay.com/payment-request/@merchant/974ee233-bc3e-4aac-a212-15af0d155133/checkout";
+ assert.equal(sandboxCheckoutUrl(good),true);
+ for(const bad of [null,{},good+"\n",good.replace(".sandbox",""),good.replace("https:","http:"),good.replace(".com/",".com.evil.test/"),good.replace(".com/",".com@evil.test/"),good.replace("/@merchant/","/../"),good.replace("/@merchant/","/%2e%2e/"),good.replace(".com/",".com:444/"),good.replace("/@merchant/","/\\evil/")])assert.equal(sandboxCheckoutUrl(bad),false);
+ assert.equal(sandboxCheckoutUrlFinding(null),"URL_MISSING");
+ assert.equal(sandboxCheckoutUrlFinding(good),"URL_ACCEPTED");
+});
