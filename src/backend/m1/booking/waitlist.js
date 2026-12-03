@@ -1,3 +1,4 @@
+import {extensionSeats,extensionOverlap} from "./learning-extensions.js";
 import {capacityFor} from "./centre-capacity.js";
 import {withinCentreHours} from "./centre-hours.js";
 // B7: Robotics-only FIFO waitlist, same canonical CAS item, no penalty for expiry.
@@ -14,10 +15,10 @@ const reply=(http,status,extra={})=>({http,body:{ok:http===200,status,...extra}}
 const owns=(w,o)=>w.childId===o.studentId&&w.parentId===o.parentId&&w.activity==="robotics";
 const same=(a,b)=>a.activity===b.activity&&a.startAt===b.startAt;
 const active=w=>["queued","offered"].includes(w.status);
-const capacity=(s,w)=>s.bookings.filter(b=>occupying(b)&&same(b,w)).length+reservedOffers(s,w);
+const capacity=(s,w)=>s.bookings.filter(b=>occupying(b)&&same(b,w)).length+reservedOffers(s,w)+extensionSeats(s,w);
 const copy=s=>({...structuredClone(s),n4:structuredClone(s.n4??emptyN4())});
 const show=w=>({id:w.id,day:w.day,startAt:w.startAt,endAt:w.endAt,status:w.status,expiresAt:w.expiresAt});
-const limitConflict=(s,w,now)=>s.bookings.some(b=>occupying(b)&&b.childId===w.childId&&overlaps(b,w))?"OVERLAPPING_BOOKING":s.bookings.filter(b=>b.childId===w.childId&&["booked","held-unpaid"].includes(b.bookingStatus)&&b.startAt>now).length>=POLICY.maxUpcoming?"UPCOMING_LIMIT":null;
+const limitConflict=(s,w,now)=>extensionOverlap(s,w,w.childId)||s.bookings.some(b=>occupying(b)&&b.childId===w.childId&&overlaps(b,w))?"OVERLAPPING_BOOKING":s.bookings.filter(b=>b.childId===w.childId&&["booked","held-unpaid"].includes(b.bookingStatus)&&b.startAt>now).length>=POLICY.maxUpcoming?"UPCOMING_LIMIT":null;
 async function owner({db,studentId,parentId,accountId}){
  const c=await db.get("Children",studentId),a=await db.get("M1StudentAccounts",accountId);
  return c?.childId===studentId&&c.accountStatus==="preview-test"&&ref(c.parentId)===parentId&&a?.studentId===studentId&&a.accountStatus==="preview-test";

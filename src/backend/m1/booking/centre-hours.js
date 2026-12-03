@@ -1,3 +1,4 @@
+import {reservedExtensionSlots} from "./learning-extensions.js";
 import {closedHours} from "./centre-closures.js";
 import {POLICY,dayStart,HOUR} from "./policy.js";
 const exact=(x,k)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(v=>Object.hasOwn(x,v));
@@ -12,5 +13,5 @@ export const hoursForDay=(s,day)=>centreWeek(s)[(new Date(dayStart(day)+8*HOUR).
 export function withinCentreHours(s,target){try{return hoursForDay(s,target.day).includes((target.startAt-dayStart(target.day))/HOUR);}catch{return false;}}
 export function conflictsWithHours(s,week,now){
  const next={centreHours:{week}};
- return [...s.bookings.filter(b=>["booked","held-unpaid"].includes(b.bookingStatus)&&b.endAt>now),...(s.n4?.waitlist??[]).filter(w=>["queued","offered"].includes(w.status)&&w.startAt>now)].some(b=>!withinCentreHours(next,b));
+ return [...reservedExtensionSlots(s).filter(b=>b.endAt>now),...s.bookings.filter(b=>["booked","held-unpaid"].includes(b.bookingStatus)&&b.endAt>now),...(s.n4?.waitlist??[]).filter(w=>["queued","offered"].includes(w.status)&&w.startAt>now)].some(b=>!withinCentreHours(next,b));
 }

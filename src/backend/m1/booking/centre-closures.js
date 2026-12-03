@@ -1,3 +1,4 @@
+import {reservedExtensionSlots} from "./learning-extensions.js";
 import {POLICY,dayStart,HOUR} from "./policy.js";
 const exact=(x,k)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(v=>Object.hasOwn(x,v));
 export const validDay=d=>{try{dayStart(d);return true;}catch{return false;}};
@@ -11,5 +12,5 @@ export function validateClosures(s){
 export const closedHours=(s,day)=>closures(s).find(e=>e.day===day)?.hours??[];
 export function conflictsWithClosures(s,entries,now){
  const next={centreClosures:{entries}};
- return [...s.bookings.filter(b=>["booked","held-unpaid","attended"].includes(b.bookingStatus)&&b.endAt>now),...(s.n4?.waitlist??[]).filter(w=>["queued","offered"].includes(w.status)&&w.startAt>now)].some(b=>closedHours(next,b.day).includes((b.startAt-dayStart(b.day))/HOUR));
+ return [...reservedExtensionSlots(s).filter(b=>b.endAt>now),...s.bookings.filter(b=>["booked","held-unpaid","attended"].includes(b.bookingStatus)&&b.endAt>now),...(s.n4?.waitlist??[]).filter(w=>["queued","offered"].includes(w.status)&&w.startAt>now)].some(b=>closedHours(next,b.day).includes((b.startAt-dayStart(b.day))/HOUR));
 }

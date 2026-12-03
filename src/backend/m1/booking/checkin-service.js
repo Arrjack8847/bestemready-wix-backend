@@ -1,3 +1,4 @@
+import {extendedEnd,extensionFor} from "./learning-extensions.js";
 import {createHmac,randomInt,randomUUID,timingSafeEqual} from "node:crypto";
 import {businessDay} from "./policy.js";
 import {isChildId} from "./contract.js";
@@ -23,7 +24,7 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
   try{for(let retry=0;retry<8;retry++){
    const a=await staff(actor);if(!a)return fail();
    const snap=await repository.read(),s=structuredClone(snap.state),now=clock(),b=s.bookings.find(x=>x.bookingId===bookingId&&x.childId===childId&&x.revision===revision);
-   if(!inHour(b,now)||codes(s).filter(c=>c.bookingId===b.bookingId).length>=10)return fail();
+   if(!inHour(b,now)||extensionFor(s,b)||codes(s).filter(c=>c.bookingId===b.bookingId).length>=10)return fail();
    const o=await readOwner(childId,b.parentId);if(o?.childId!==childId||o.parentId!==b.parentId||!await paid(s,o,now))return fail();
    const fresh=await staff(actor);if(fresh?.staffId!==a.staffId||fresh.version!==a.version||!sameOwner(o,await readOwner(childId,b.parentId)))return fail();
    const finalEligibility=await paid(s,o,clock()),at=clock();if(!inHour(b,at)||!finalEligibility||at>=finalEligibility.validUntil)return fail();
@@ -86,10 +87,10 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
  async function verifyPass(actor){
   try{
    const a=await student(actor);if(!a)return null;
-   const snap=await repository.read(),s=snap.state,now=clock(),b=s.bookings.find(x=>x.childId===a.childId&&x.bookingStatus==="attended"&&inHour(x,now));
+   const snap=await repository.read(),s=snap.state,now=clock(),b=s.bookings.find(x=>x.childId===a.childId&&x.bookingStatus==="attended"&&(inHour(x,now)||extensionFor(s,x)?.endsAt>now&&now>=x.startAt&&x.day===businessDay(now)));
    if(!b)return null;
    const c=codes(s).find(x=>x.bookingId===b.bookingId&&x.status==="redeemed"&&x.grantRevision===b.revision&&matches(x.sessionDigest,a.sessionDigest));
-   if(!c||now>=c.validUntil)return null;
+   const until=extendedEnd(s,b,c);if(!c||now>=until)return null;
    const o=await readOwner(b.childId,b.parentId),e=o&&await paid(s,o,now);
    if(!e||e.validUntil!==c.memberUntil){
     // Once membership loss or a changed billing period is observed, retire the grant.
@@ -98,8 +99,8 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
     return null;
    }
    const fresh=await student(actor);
-   if(fresh?.childId!==a.childId||fresh.sessionDigest!==a.sessionDigest||!sameOwner(o,await readOwner(b.childId,b.parentId))||(await repository.read()).version!==snap.version||clock()>=c.validUntil)return null;
-   return {bookingId:b.bookingId,revision:b.revision,validUntil:c.validUntil};
+   if(fresh?.childId!==a.childId||fresh.sessionDigest!==a.sessionDigest||!sameOwner(o,await readOwner(b.childId,b.parentId))||(await repository.read()).version!==snap.version||clock()>=until)return null;
+   return {bookingId:b.bookingId,revision:b.revision,validUntil:until};
   }catch{return null;}
  }
  return {issue,redeem,verifyPass};

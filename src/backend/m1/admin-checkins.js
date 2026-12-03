@@ -24,7 +24,7 @@ export function checkinContext({db,clock,crypto,resolveStaff=async()=>null,resol
   const m=await readInitialMembership({db,crypto,clock,studentId:o.childId,accountId:o.accountId});
   return {membership:m.status==="active"?"active":"inactive",validUntil:m.expiresAt};
  }
- return {repository,service:createCombinedCheckin({repository,resolveStaff,resolveStudent,readOwner,readEligibility,secret:crypto.identityDigest("m1-a6-checkin-key-v1","checkin@example.invalid"),clock:clock.now})};
+ return {repository,readOwner,readEligibility,service:createCombinedCheckin({repository,resolveStaff,resolveStudent,readOwner,readEligibility,secret:crypto.identityDigest("m1-a6-checkin-key-v1","checkin@example.invalid"),clock:clock.now})};
 }
 export async function dispatchAdminCheckins({input,db,clock,resolveStaff,membershipCryptoFor}){
  const actor=await resolveStaff();if(!actor)return fail("ADMIN_ACCESS_REQUIRED");

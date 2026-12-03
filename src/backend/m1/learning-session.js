@@ -1,3 +1,4 @@
+import {extendedEnd,extensionFor,extensions} from "./booking/learning-extensions.js";
 import {createSchedulingRepository} from "./booking/repository.js";
 import {learningRows} from "./booking/learning-state.js";
 import {codes} from "./booking/checkin-state.js";
@@ -7,10 +8,11 @@ const id=x=>typeof x==="string"&&/^[a-zA-Z0-9_-]{16,128}$/.test(x);
 const exact=(x,ks)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===ks.length&&ks.every(k=>Object.hasOwn(x,k));
 const fail=status=>({ok:false,status});
 const same=(a,b)=>a&&b&&a.staffId===b.staffId&&a.version===b.version;
-const activeCode=(s,b,now)=>codes(s).find(c=>c.bookingId===b.bookingId&&c.status==="redeemed"&&c.grantRevision===b.revision&&c.validUntil>now);
-function projection(r,b,c,now){
- const valid=b?.bookingStatus==="attended"&&c&&r?.passRevision===b.revision&&now<c.validUntil;
- const end=r?.endsAt===null||r?.endsAt===undefined?null:Math.min(r.endsAt,c?.validUntil??r.endsAt);
+const activeCode=(s,b,now)=>codes(s).find(c=>c.bookingId===b.bookingId&&c.status==="redeemed"&&c.grantRevision===b.revision&&extendedEnd(s,b,c)>now);
+function projection(r,b,c,now,s){
+ const until=extendedEnd(s,b,c),extension=extensions(s).find(e=>e.bookingId===b?.bookingId);
+ const valid=b?.bookingStatus==="attended"&&c&&r?.passRevision===b.revision&&now<until;
+ const end=r?.endsAt===null||r?.endsAt===undefined?null:Math.min(extension?.endsAt??r.endsAt,until??(extension?.endsAt??r.endsAt));
  const status=!r?"not-authorized":r.endedAt!==null?"ended":!valid||end!==null&&now>=end?"expired":r.startedAt===null?"authorized":"running";
  return {status,startedAt:r?.startedAt??null,endsAt:end};
 }
@@ -27,7 +29,7 @@ export async function dispatchAdminLearning({input,db,clock,resolveStaff}){
   if(!same(actor,a))return fail("ADMIN_ACCESS_REQUIRED");
   if(snap.version!==fresh.version||JSON.stringify(snap.state)!==JSON.stringify(fresh.state))return fail("LEARNING_CHANGED");
   const rows=snap.state.bookings.filter(b=>b.activity==="robotics"&&b.day===input.day&&["attended","checked-out"].includes(b.bookingStatus)).sort((a,b)=>a.startAt-b.startAt||a.bookingId.localeCompare(b.bookingId));
-  return {ok:true,status:"ADMIN_LEARNING",day:input.day,page:input.page,total:rows.length,observedAt:now,canManage:actor.permissions?.includes("schedule:attendance")===true,items:rows.slice((input.page-1)*10,input.page*10).map(b=>{const c=activeCode(snap.state,b,now),r=learningRows(snap.state).find(r=>r.bookingId===b.bookingId);return {bookingId:b.bookingId,revision:b.revision,studentId:b.childId,bookingEnd:b.endAt,canAuthorize:!!c&&b.bookingStatus==="attended"&&(!r||r.endedAt===null&&r.passRevision!==b.revision&&(r.endsAt===null||now<r.endsAt)),...projection(r,b,c,now)};})};
+  return {ok:true,status:"ADMIN_LEARNING",day:input.day,page:input.page,total:rows.length,observedAt:now,canManage:actor.permissions?.includes("schedule:attendance")===true,items:rows.slice((input.page-1)*10,input.page*10).map(b=>{const c=activeCode(snap.state,b,now),r=learningRows(snap.state).find(r=>r.bookingId===b.bookingId);return {bookingId:b.bookingId,revision:b.revision,studentId:b.childId,bookingEnd:extensions(snap.state).find(e=>e.bookingId===b.bookingId)?.endsAt??b.endAt,canExtend:!!c&&!!r&&r.endedAt===null&&r.startedAt!==null&&r.endsAt===b.endAt&&r.passRevision===b.revision&&now<r.endsAt&&!extensions(snap.state).some(e=>e.bookingId===b.bookingId),canAuthorize:!!c&&b.bookingStatus==="attended"&&(!r||r.endedAt===null&&r.passRevision!==b.revision&&(r.endsAt===null||now<r.endsAt)),...projection(r,b,c,now,snap.state)};})};
  }
  for(let i=0;i<8;i++){
   const snap=await repo.read(),s=snap.state,b=s.bookings.find(b=>b.bookingId===input.bookingId&&b.activity==="robotics"&&b.revision===input.revision),a=await resolveStaff(),now=clock.now();
@@ -65,7 +67,7 @@ export async function studentLearning({db,clock,crypto,resolveStudent,start=fals
   if(!again||again.bookingId!==pass.bookingId||again.revision!==pass.revision||again.validUntil!==pass.validUntil||at>=pass.validUntil)return fail("CHECKIN_REQUIRED");
   if(!start||r.startedAt!==null){
    if((await repository.read()).version!==snap.version)continue;
-   const v=projection(r,b,c,at);if(v.status==="expired")return fail("LEARNING_EXPIRED");
+   const v=projection(r,b,c,at,s);if(v.status==="expired")return fail("LEARNING_EXPIRED");
    return {ok:true,status:v.status==="running"?"LEARNING_RUNNING":"LEARNING_READY",observedAt:at,endsAt:v.endsAt};
   }
   const endsAt=Math.min(at+3600000,pass.validUntil,b.endAt);

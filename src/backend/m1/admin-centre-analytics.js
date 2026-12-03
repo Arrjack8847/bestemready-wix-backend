@@ -1,3 +1,4 @@
+import {extensionSeats} from "./booking/learning-extensions.js";
 // C6: recorded outcomes and forward-looking operational planning, never retrospective capacity estimates.
 import {DAY,HOUR,businessDay,dayStart,slot,POLICY} from "./booking/policy.js";
 import {createSchedulingRepository,validateSchedule} from "./booking/repository.js";
@@ -23,7 +24,7 @@ export function projectCentreAnalytics(s,now,days){
   let seats=0,booked=0,held=0,reserved=0,staffed=0,kitAllocations=0,computerAllocations=0,workstationAllocations=0;
   for(const t of slots){
    const hour=(t.startAt-dayStart(day))/HOUR,b=bookings.filter(x=>x.startAt===t.startAt);
-   seats+=capacityFor(s,t);booked+=count(b,x=>x.bookingStatus==="booked");held+=count(b,x=>x.bookingStatus==="held-unpaid");reserved+=reservedOffers(s,t);
+   seats+=capacityFor(s,t);booked+=count(b,x=>x.bookingStatus==="booked");held+=count(b,x=>x.bookingStatus==="held-unpaid");reserved+=reservedOffers(s,t)+extensionSeats(s,t);
    if(r.assignments.some(a=>a.day===day&&a.hour===hour))staffed++;
    for(const a of e.allocations.filter(a=>a.day===day&&a.hour===hour)){const k=e.assets.find(p=>p.id===a.assetId)?.kind;if(k==="robotics-kit")kitAllocations++;else if(k==="computer")computerAllocations++;else if(k==="workstation")workstationAllocations++;}
   }

@@ -1,3 +1,4 @@
+import {extensionSeats} from "./booking/learning-extensions.js";
 // A4: protected, read-only Robotics schedule projection from the canonical Wix aggregate.
 import {createSchedulingRepository} from "./booking/repository.js";
 import {POLICY,dayStart,slot} from "./booking/policy.js";
@@ -15,7 +16,7 @@ export async function dispatchAdminBookings({input,db,clock,resolveStaff}){
   const observedAt=clock.now();if(!Number.isSafeInteger(observedAt)||observedAt<=0)throw Error("INVALID_CLOCK");
   const bookings=snap.state.bookings.filter(b=>b.activity==="robotics"&&b.day===input.day),wait=n4(snap.state).waitlist.filter(w=>w.activity==="robotics"&&w.day===input.day);
   const slots=POLICY.openHours.map(hour=>{
-   const {startAt,endAt}=slot(input.day,hour,"robotics"),occupied=bookings.filter(b=>b.startAt===startAt&&b.bookingStatus!=="cancelled").length,reserved=wait.filter(w=>w.startAt===startAt&&w.status==="offered").length;
+   const {startAt,endAt}=slot(input.day,hour,"robotics"),occupied=bookings.filter(b=>b.startAt===startAt&&b.bookingStatus!=="cancelled").length+extensionSeats(snap.state,{activity:"robotics",startAt}),reserved=wait.filter(w=>w.startAt===startAt&&w.status==="offered").length;
    return {startAt,endAt,capacity:POLICY.capacityPerActivity,occupied,reserved,remaining:POLICY.capacityPerActivity-occupied-reserved,queued:wait.filter(w=>w.startAt===startAt&&w.status==="queued").length};
   });
   const matched=bookings.filter(b=>input.filter==="all"||b.bookingStatus===input.filter).sort((a,b)=>a.startAt-b.startAt||a.bookingId.localeCompare(b.bookingId));
