@@ -1,14 +1,14 @@
 // B2: same canonical aggregate, one CAS for booking and replay receipt. No new payment.
 import {createHash,randomUUID} from "node:crypto";
 import {createSchedulingRepository} from "./repository.js";
-import {POLICY,slot,canBookSlot,businessDay} from "./policy.js";
-import {effectiveEligibility,hasQueue,reservedOffers} from "./automation-state.js";
+import {slot,canBookSlot,businessDay} from "./policy.js";
+import {bookingConflict} from "./booking-rules.js";
+import {effectiveEligibility} from "./automation-state.js";
 import {readInitialMembership} from "../membership-status.js";
 const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const exact=(x,keys)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const reply=(http,status,extra={})=>({http,body:{ok:http===200,status,...extra}});
 const ref=x=>typeof x==="string"?x:x?._id??x?.id;
-const occupying=b=>b.bookingStatus!=="cancelled";
 const projection=b=>({bookingId:b.bookingId,day:b.day,startAt:b.startAt,endAt:b.endAt,activity:b.activity,bookingStatus:b.bookingStatus});
 export async function createParentBooking({input,db,crypto,clock,parentId,studentId,accountId,authority}){
  if(!exact(input,["action","day","hour","requestId"])||input.action!=="parent-booking-create"||typeof input.requestId!=="string"||! /^[a-zA-Z0-9_-]{16,128}$/.test(input.requestId))return reply(400,"INVALID_INPUT");
@@ -38,17 +38,17 @@ export async function createParentBooking({input,db,crypto,clock,parentId,studen
    if(eligibility.membership!=="active"||target.endAt>membership.expiresAt)return reply(403,"MEMBERSHIP_REQUIRED");
    if(eligibility.deposit!=="clear")return reply(403,"DEPOSIT_REQUIRED");
    if(!canBookSlot(target,now))return reply(400,"INVALID_SLOT");
-   const others=s.bookings.filter(occupying);
-   if(others.some(b=>b.childId===studentId&&b.startAt<target.endAt&&target.startAt<b.endAt))return reply(409,"OVERLAPPING_BOOKING");
-   if(others.filter(b=>b.childId===studentId&&["booked","held-unpaid"].includes(b.bookingStatus)&&b.startAt>now).length>=POLICY.maxUpcoming)return reply(409,"UPCOMING_LIMIT");
-   if(hasQueue(s,target)||others.filter(b=>b.activity===target.activity&&b.startAt===target.startAt).length+reservedOffers(s,target)>=POLICY.capacityPerActivity)return reply(409,"SLOT_FULL");
+   const conflict=bookingConflict(s,target,studentId,now);if(conflict)return reply(409,conflict);
    if(!await owns())return reply(401,"NOT_AUTHORIZED");
    const final=await readInitialMembership({db,crypto,clock,studentId,accountId});
    if(!await owns())return reply(401,"NOT_AUTHORIZED");
    const at=clock.now();
    if(final.status!=="active"||at>=final.expiresAt||target.endAt>final.expiresAt)return reply(403,"MEMBERSHIP_REQUIRED");
    if(at<now||businessDay(at)!==businessDay(now)||!canBookSlot(target,at))return reply(409,"SLOT_CHANGED");
-   if(effectiveEligibility(s,{childId:studentId,parentId},{membership:"active",deposit:"clear"},at).deposit!=="clear")return reply(403,"DEPOSIT_REQUIRED");
+   const finalEligibility=effectiveEligibility(s,{childId:studentId,parentId},{membership:"active",deposit:"clear"},at);
+   if(finalEligibility.membership!=="active")return reply(403,"MEMBERSHIP_REQUIRED");
+   if(finalEligibility.deposit!=="clear")return reply(403,"DEPOSIT_REQUIRED");
+   const finalConflict=bookingConflict(s,target,studentId,at);if(finalConflict)return reply(409,finalConflict);
    const b={...target,bookingId:randomUUID(),childId:studentId,parentId,revision:randomUUID(),bookingStatus:"booked",createdAt:at,updatedAt:at};
    const result=await repo.compareAndSet(snap.version,{...s,bookings:[...s.bookings,b],commands:[...(s.commands??[]),{key,fingerprint,bookingId:b.bookingId,at}]});
    if(result.status==="conflict")continue;
