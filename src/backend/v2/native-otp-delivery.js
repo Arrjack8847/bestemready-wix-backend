@@ -1,6 +1,7 @@
 // Native OTP delivery adapter: existing OTP engine persists the challenge before invoking mailer.
 import {requireQaRuntime,requireLiveAuthority} from './wix-qa-runtime.js';
 import {nativeQaProfile} from './wix-qa-namespace.js';
+import {createWixEmailBudget} from './wix-email-budget.js';
 import {createNativeQuotaConsumer} from './native-quota-consumer.js';
 import {createNativePortalOtpMailer,validPreviewEmail} from './secure-auth-transport.js';
 const hex=(v,n)=>typeof v==='string'&&v.length===n&&/^[a-f0-9]+$/.test(v);
@@ -40,4 +41,27 @@ export function createNativeChallengeMailer({runtime,recipient,origin,revision,c
  const consumer=createNativeQuotaConsumer({runtime,revision,origin,getSecretValue,resolvePersistedChallenge});
  const mailer=createNativePortalOtpMailer({runtime,recipient,sender,apiKey});
  return createChallengeBoundMailer({recipient,resolvePersistedChallenge,requestPermit,consumePermit:consumer.consume,send:mailer.sendParentCode,requireAuthority:requireLiveAuthority});
+}
+
+// P2.1 Wix-only delivery core. Historical permit-based exports above remain for
+// reproducibility, not for the new provider composition.
+export function createWixOnlyChallengeMailer({recipient,resolvePersistedChallenge,reserveChallenge,send,requireAuthority}={}){
+ if(!validPreviewEmail(recipient)||![resolvePersistedChallenge,reserveChallenge,send,requireAuthority].every(f=>typeof f==='function'))throw Error('NATIVE_OTP_ADMISSION_REQUIRED');
+ return Object.freeze({async sendParentCode(email,code,ttlMs,challengeId){
+  if(email!==recipient||ttlMs!==300000||!/^\d{6}$/.test(code)||!hex(challengeId,32))throw Error('EMAIL_ADMISSION_DENIED');
+  await requireAuthority();
+  const query={email,challengeId,code};
+  const before=await resolvePersistedChallenge(query);
+  if(!before?.verified||await reserveChallenge(email,challengeId)!==true)throw Error('EMAIL_ADMISSION_DENIED');
+  const after=await resolvePersistedChallenge(query);
+  if(!after?.verified||after.expiresAt!==before.expiresAt)throw Error('EMAIL_ADMISSION_DENIED');
+  await requireAuthority();
+  return send(email,code,ttlMs,challengeId);
+ }});
+}
+export function createNativeWixChallengeMailer({runtime,recipient,crypto,otpStore,sender,apiKey}={}){
+ const {profile,clock}=requireQaRuntime(runtime);
+ if(profile!==nativeQaProfile)throw Error('NATIVE_QA_NAMESPACE_REQUIRED');
+ const budget=createWixEmailBudget({runtime}),mailer=createNativePortalOtpMailer({runtime,recipient,sender,apiKey});
+ return createWixOnlyChallengeMailer({recipient,resolvePersistedChallenge:createPersistedOtpResolver({store:otpStore,crypto,clock}),reserveChallenge:budget.reserveChallenge,send:mailer.sendParentCode,requireAuthority:requireLiveAuthority});
 }

@@ -1,5 +1,5 @@
 // Native, server-only provider preparation. No endpoint mounts and no live authority.
-import {createNativeChallengeMailer} from './native-otp-delivery.js';
+import {createNativeWixChallengeMailer} from './native-otp-delivery.js';
 import {requireQaRuntime} from './wix-qa-runtime.js';
 import {createNativePortalOtpMailer,createNativeParentCrypto,validPreviewEmail} from './secure-auth-transport.js';
 import {createNativeStudentAuthCrypto} from './student-auth-crypto.js';
@@ -20,8 +20,8 @@ export async function prepareNativeProviders({runtime,getSecretValue,selectRecip
   // Exact existing policy: explicit request, verified recipient admission and durable budget before delivery.
   if(action!=='otp/request'||!validPreviewEmail(email)||await selectRecipient(userRequest,email,action)!==true)throw Error('EMAIL_ADMISSION_DENIED');
   if(profile.id!=='legacy-fixture'){
-   if(!otpDelivery||typeof otpDelivery.requestPermit!=='function')throw Error('EMAIL_ADMISSION_DENIED');
-   return createNativeChallengeMailer({runtime,recipient:email,origin:review.origin,revision:otpDelivery.revision,crypto:parentCrypto,otpStore:otpDelivery.otpStore,requestPermit:input=>otpDelivery.requestPermit(userRequest,input),getSecretValue,sender,apiKey});
+   if(!otpDelivery?.otpStore)throw Error('EMAIL_ADMISSION_DENIED');
+   return createNativeWixChallengeMailer({runtime,recipient:email,crypto:parentCrypto,otpStore:otpDelivery.otpStore,sender,apiKey});
   }
   if(await reserveEmail(userRequest,email)!==true)throw Error('EMAIL_ADMISSION_DENIED');
   return createNativePortalOtpMailer({runtime,recipient:email,sender,apiKey});

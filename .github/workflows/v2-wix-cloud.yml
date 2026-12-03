@@ -37,7 +37,7 @@ jobs:
         run: |
           node scripts/v2-ci/guard.mjs
           node --check scripts/v2-ci/reconcile-release.mjs
-          node --test tests/v2-native-otp-handoff.test.mjs
+          node --test tests/v2-native-otp-handoff.test.mjs tests/v2-wix-only-otp.test.mjs tests/v2-wix-email-budget.test.mjs tests/v2-native-providers.test.mjs
       - name: Check CLI authentication configuration
         if: (env.WIX_PHASE2_PREVIEW_ENABLED == '1' || env.WIX_PHASE2_PUBLISHING_PAUSED != '1')
         env:

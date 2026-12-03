@@ -1,8 +1,9 @@
 // Reuse the reviewed recipient and global quota rules, with isolated, durable V2 shards.
 // The prior J1 budget collection is never mutated. A failed or unknown CAS never permits delivery.
 import {createHmac,randomUUID} from 'crypto';
-import {requireQaRuntime} from './wix-qa-runtime.js';
+import {requireQaRuntime,requireLiveAuthority} from './wix-qa-runtime.js';
 import {createWixRestTransport} from './wix-rest-transport.js';
+import {nativeQaProfile} from './wix-qa-namespace.js';
 import {reserveIntegratedEmail} from './preview-email-budget.js';
 import {validPreviewEmail} from './secure-auth-transport.js';
 export function createWixEmailBudget({runtime}={}){
@@ -31,7 +32,23 @@ export function createWixEmailBudget({runtime}={}){
   async replaceIfVersion(c,id,expected,next){const t=target(c,id),r=await t.transport.conditionalReplace({collection,recordId:t.recordId,expected,next:encode(t,next),deadline:clock()+5000});if(r.status==='conflict')return false;if(r.status==='committed'&&r.version===next.stateVersion)return true;throw Error('EMAIL_BUDGET_WRITE_UNCONFIRMED');}
  };
  const crypto={newVersion:randomUUID,identityDigest:(purpose,email)=>digest('v2-email-recipient-v1',[purpose,email])};
- return Object.freeze({async reserve(email){
+ // Native cutover is intentionally unavailable until existing sender access and counter
+ // continuity are evidenced. Do not replace this with an environment flag or caller assertion.
+ function requireNativeEmailCutover(){throw Error('EMAIL_QUOTA_CUTOVER_NOT_ACCEPTED')}
+ return Object.freeze({async reserveChallenge(email,challengeId){
+  if(profile!==nativeQaProfile||!validPreviewEmail(email)||typeof challengeId!=='string'||! /^[a-f0-9]{32}$/.test(challengeId))return false;
+  try{
+   requireLiveAuthority();requireNativeEmailCutover();
+   // Use the historical one-use claim namespace so earlier handoffs cannot be replayed.
+   const tenantDigest=createHmac('sha256',key).update(JSON.stringify(['native-otp-permit-challenge-v1',challengeId])).digest('hex');
+   const recordId=profile.prefix+tenantDigest,transport=createWixRestTransport({runtime,recordId,collectionName:collection,tenantDigest});
+   const initial={schemaVersion:1,tenantDigest,stateVersion:randomUUID(),stateJson:JSON.stringify({kind:'native-wix-otp-reserved-v1',binding:digest('native-wix-otp-binding-v1',[challengeId,email])})};
+   const result=await transport.initializeShard({collection,recordId,initial,deadline:clock()+5000});
+   if(result.status!=='created'||result.row.stateVersion!==initial.stateVersion||result.row.stateJson!==initial.stateJson)return false;
+   // No rollback after denied or uncertain operations: a consumed claim cannot send again.
+   return await reserveIntegratedEmail({store,crypto,clock:{now:clock},email})===null;
+  }catch{return false}
+ },async reserve(email){
   if(profile.id!=='legacy-fixture'||!validPreviewEmail(email))return false;
   try{return await reserveIntegratedEmail({store,crypto,clock:{now:clock},email})===null;}catch{return false;}
  }});
