@@ -18,3 +18,29 @@ test("B7.6 confirms omitted deposit merchant identity with authenticated account
  }
  assert.equal(verifyDeposit(d,{merchant,provider:p}),null);
 });
+
+test("B8.1 interrupted deposit recovers original checkout and settles once, without a second provider POST",async()=>{
+ const {dispatchParentDeposit}=await import("../src/backend/m1/parent-deposit.js");
+ const {createSandboxCheckoutSearch}=await import("../src/backend/m1/parent-membership-checkout.js");
+ const {businessDay}=await import("../src/backend/m1/booking/policy.js");
+ const now=1800000000000,clock={now:()=>now},studentId="qa-j2-"+"a".repeat(64),parentId="qa-j2-"+"b".repeat(64),reference="deposit-12345678-1234-1234-1234-123456789abc",providerId="deposit-existing",merchant="merchant-1",checkoutUrl="https://securecheckout.sandbox.hit-pay.com/payment-request/test";
+ const initial={scope:"combined-scheduling-preview-v1",bookings:[],commands:[],deposits:[{id:reference,childId:studentId,parentId,month:businessDay(now).slice(0,7),requestKey:"a".repeat(64),createdAt:now-100,status:"dispatching",amountMinor:5000,currency:"MYR",providerId:null,paymentId:null,eventKey:null,paidAt:null}]};
+ let row={environment:"private-preview",stateVersion:"v1",stateJson:JSON.stringify(initial)},posts=0,status="pending",mode="wrong-reference";
+ const db={get:async(c,k)=>c==="NizarSchedulingPreview"&&k==="combined-scheduling-preview-v1"?structuredClone(row):null,replaceIfVersion:async(c,k,v,next)=>{assert.equal(c,"NizarSchedulingPreview");assert.equal(k,"combined-scheduling-preview-v1");if(row.stateVersion!==v)return false;row=structuredClone(next);return true;}};
+ const recoverySearchFor=async()=>createSandboxCheckoutSearch({apiKey:"fixture",request:async(u,o)=>{const parsed=new URL(u);assert.equal(parsed.origin,"https://api.sandbox.hit-pay.com");assert.equal(parsed.searchParams.get("search"),reference);assert.equal(o.method,"GET");return new Response(JSON.stringify({data:[{id:providerId,reference_number:reference}]}));}});
+ const lookupFor=async()=>async id=>{assert.equal(id,providerId);return {merchant,provider:{id:providerId,business_id:merchant,reference_number:mode==="wrong-reference"?"other":reference,amount:"50.00",currency:"MYR",status,url:checkoutUrl,allow_repeated_payments:false,payments:status==="completed"?[{id:"deposit-payment",status:"succeeded",currency:"MYR",amount:50,refunded_amount:0}]:[]}};};
+ const args={db,clock,parentId,studentId,accountId:"fixture",authority:async()=>parentId,recoverySearchFor,lookupFor,depositProviderFor:async()=>async()=>{posts++;throw Error("POST forbidden during recovery");}};
+ const call=action=>dispatchParentDeposit({...args,input:{action}});
+ assert.equal((await call("parent-deposit-verify")).body.status,"DEPOSIT_RECONCILIATION_REQUIRED");
+ assert.equal(row.stateVersion,"v1");
+ mode="match";
+ const recovered=await call("parent-deposit-verify");
+ assert.equal(recovered.body.deposit.status,"pending");assert.equal(recovered.body.deposit.checkoutUrl,checkoutUrl);
+ assert.equal((await call("parent-deposit-create")).body.deposit.status,"pending");
+ status="completed";
+ const paid=await call("parent-deposit-verify");
+ assert.equal(paid.body.deposit.status,"held");assert.equal(paid.body.deposit.held,5000);
+ assert.equal((await call("parent-deposit-verify")).body.deposit.held,5000);
+ const final=JSON.parse(row.stateJson);
+ assert.equal(final.deposits.length,1);assert.equal(final.deposits[0].status,"settled");assert.equal(final.n4.ledger.filter(x=>x.kind==="paid").length,1);assert.equal(posts,0);
+});
