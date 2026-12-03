@@ -27,7 +27,7 @@ export async function dispatchAdminLearning({input,db,clock,resolveStaff}){
   if(!same(actor,a))return fail("ADMIN_ACCESS_REQUIRED");
   if(snap.version!==fresh.version||JSON.stringify(snap.state)!==JSON.stringify(fresh.state))return fail("LEARNING_CHANGED");
   const rows=snap.state.bookings.filter(b=>b.activity==="robotics"&&b.day===input.day&&["attended","checked-out"].includes(b.bookingStatus)).sort((a,b)=>a.startAt-b.startAt||a.bookingId.localeCompare(b.bookingId));
-  return {ok:true,status:"ADMIN_LEARNING",day:input.day,page:input.page,total:rows.length,observedAt:now,canManage:actor.permissions?.includes("schedule:attendance")===true,items:rows.slice((input.page-1)*10,input.page*10).map(b=>{const c=activeCode(snap.state,b,now),r=learningRows(snap.state).find(r=>r.bookingId===b.bookingId);return {bookingId:b.bookingId,revision:b.revision,studentId:b.childId,bookingEnd:b.endAt,canAuthorize:!r&&!!c&&b.bookingStatus==="attended",...projection(r,b,c,now)};})};
+  return {ok:true,status:"ADMIN_LEARNING",day:input.day,page:input.page,total:rows.length,observedAt:now,canManage:actor.permissions?.includes("schedule:attendance")===true,items:rows.slice((input.page-1)*10,input.page*10).map(b=>{const c=activeCode(snap.state,b,now),r=learningRows(snap.state).find(r=>r.bookingId===b.bookingId);return {bookingId:b.bookingId,revision:b.revision,studentId:b.childId,bookingEnd:b.endAt,canAuthorize:!!c&&b.bookingStatus==="attended"&&(!r||r.endedAt===null&&r.passRevision!==b.revision&&(r.endsAt===null||now<r.endsAt)),...projection(r,b,c,now)};})};
  }
  for(let i=0;i<8;i++){
   const snap=await repo.read(),s=snap.state,b=s.bookings.find(b=>b.bookingId===input.bookingId&&b.activity==="robotics"&&b.revision===input.revision),a=await resolveStaff(),now=clock.now();
@@ -36,9 +36,9 @@ export async function dispatchAdminLearning({input,db,clock,resolveStaff}){
   const rows=learningRows(s),r=rows.find(r=>r.bookingId===b.bookingId);
   let next;
   if(input.action==="authorize-learning"){
-   if(r)return fail("LEARNING_ALREADY_AUTHORIZED");
+   if(r&&(r.endedAt!==null||r.passRevision===b.revision||r.endsAt!==null&&now>=r.endsAt))return fail("LEARNING_ALREADY_AUTHORIZED");
    if(b.bookingStatus!=="attended"||!activeCode(s,b,now)||now<b.startAt||now>=b.endAt)return fail("CHECKIN_REQUIRED");
-   next={bookingId:b.bookingId,passRevision:b.revision,staffId:actor.staffId,authorizedAt:now,startedAt:null,endsAt:null,endedAt:null};
+   next=r?{...r,passRevision:b.revision,staffId:actor.staffId}:{bookingId:b.bookingId,passRevision:b.revision,staffId:actor.staffId,authorizedAt:now,startedAt:null,endsAt:null,endedAt:null};
   }else{
    if(!r)return fail("LEARNING_NOT_AUTHORIZED");
    if(r.endedAt!==null)return {ok:true,status:"LEARNING_ENDED",bookingId:b.bookingId};
