@@ -1,5 +1,6 @@
 import {randomBytes} from "crypto";
 import {ensureStudentProgress,PROGRESS_COLLECTION} from "./student-progress.js";
+import {completionTimes} from "./completion-times.js";
 import {catalog} from "./student-progress-catalog.js";
 const learning=new Set(catalog.learning),building=new Set(catalog.building),reference=new Set(catalog.reference);
 const exact=(v,keys)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
@@ -23,7 +24,9 @@ export async function saveLearningActivity({db,resolveStudent,course,event,clock
    if(!await recheck())return fail("STUDENT_AUTH_REQUIRED");
    const row=await db.get(PROGRESS_COLLECTION,id);
    if(row?.studentId!==studentId||row.course!==course||row.schemaVersion!==1||!Array.isArray(row.completedLessonIds)||!Array.isArray(row.completedProjectIds)||!Array.isArray(row.quizResults)||typeof row.stateVersion!=="string")return fail("PROGRESS_UNAVAILABLE");
-   const lessons=new Set(row.completedLessonIds),projects=new Set(row.completedProjectIds),quizzes=[...row.quizResults];
+   const lessons=new Set(row.completedLessonIds),projects=new Set(row.completedProjectIds),quizzes=[...row.quizResults],times=completionTimes(row);
+   if([...lessons].some(id=>!learning.has(id))||[...projects].some(id=>!building.has(id)))return fail("PROGRESS_UNAVAILABLE");
+   const now=clock();if(!Number.isSafeInteger(now)||now<=0)return fail("PROGRESS_UNAVAILABLE");
    if(event.kind==="quiz"){
     const existing=quizzes.find(q=>q.attemptId===event.attemptId);
     if(existing){if(existing.projectId!==event.projectId||existing.score!==event.score)return fail("INVALID_INPUT");if(!await recheck())return fail("STUDENT_AUTH_REQUIRED");return {ok:true,status:"PROGRESS_SAVED"};}
@@ -31,16 +34,15 @@ export async function saveLearningActivity({db,resolveStudent,course,event,clock
     quizzes.push({attemptId:event.attemptId,projectId:event.projectId,score:event.score,total:5,scorePercent:event.score*20,status:event.score>=4?"reported-pass":"reported-retry",verification:"client-reported",submittedAt:clock()});
    }
    if(event.kind==="finish"){
-    if(event.mode==="learning")lessons.add(event.projectId);
-    if(event.mode==="building"&&building.has(event.projectId))projects.add(event.projectId);
+    if(event.mode==="learning"&&!lessons.has(event.projectId)){lessons.add(event.projectId);times["learning:"+event.projectId]=now;}
+    if(event.mode==="building"&&building.has(event.projectId)&&!projects.has(event.projectId)){projects.add(event.projectId);times["building:"+event.projectId]=now;}
    }
-   const now=clock();if(!Number.isSafeInteger(now)||now<=0)return fail("PROGRESS_UNAVAILABLE");
-   const next={studentId,course,schemaVersion:1,stateVersion:newVersion(),completedLessonIds:[...lessons],currentLessonId:event.projectId,completedProjectIds:[...projects],quizResults:quizzes,completionPercent:Math.round(100*([...lessons].filter(x=>learning.has(x)).length+[...projects].filter(x=>building.has(x)).length)/(learning.size+building.size)),lastActivityAt:Math.max(row.lastActivityAt??0,now)};
+   const next={studentId,course,schemaVersion:1,stateVersion:newVersion(),completedLessonIds:[...lessons],currentLessonId:event.projectId,completedProjectIds:[...projects],quizResults:quizzes,completionTimes:times,completionPercent:Math.round(100*([...lessons].filter(x=>learning.has(x)).length+[...projects].filter(x=>building.has(x)).length)/(learning.size+building.size)),lastActivityAt:Math.max(row.lastActivityAt??0,now)};
    if(!await recheck())return fail("STUDENT_AUTH_REQUIRED");
    const won=await db.replaceIfVersion(PROGRESS_COLLECTION,id,row.stateVersion,next);
    if(won===false)continue;if(won!==true)return fail("PROGRESS_UNAVAILABLE");
    const saved=await db.get(PROGRESS_COLLECTION,id);
-   if(saved?.studentId!==studentId||saved.course!==course||saved.stateVersion!==next.stateVersion)return fail("PROGRESS_CONFLICT");
+   if(saved?.studentId!==studentId||saved.course!==course||saved.stateVersion!==next.stateVersion||JSON.stringify(saved.completedLessonIds)!==JSON.stringify(next.completedLessonIds)||JSON.stringify(saved.completedProjectIds)!==JSON.stringify(next.completedProjectIds)||Object.keys(times).length!==Object.keys(completionTimes(saved)).length||Object.entries(times).some(([k,v])=>completionTimes(saved)[k]!==v))return fail("PROGRESS_CONFLICT");
    if(!await recheck())return fail("STUDENT_AUTH_REQUIRED");
    return {ok:true,status:"PROGRESS_SAVED"};
   }

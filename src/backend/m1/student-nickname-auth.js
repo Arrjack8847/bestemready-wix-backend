@@ -1,4 +1,6 @@
 // S2 independent QA sessions. Reuses S1 account authority and existing student crypto.
+import {ensureStudentProgress} from "./student-progress.js";
+import {saveLearningActivity} from "./student-progress-save.js";
 import {readStudentProgress} from "./student-progress-read.js";
 import {normalizeNickname,nicknameRecordId} from "./student-registration.js";
 const A="M1StudentAccounts",S="M1StudentSessions",TTL=14400000;
@@ -41,9 +43,19 @@ export function createNicknameIdentity({db,crypto,clock,rate}){
  }
  async function dispatch(input,token=""){
   try{
+   const resolveStudent=async()=>{const found=await readSession(token);return found?{role:"student",environment:"private-preview",studentId:found.account.studentId}:null;};
+   if(input?.action==="nickname-course-select"&&exact(input,["action","course"])){
+    const result=await ensureStudentProgress({db,resolveStudent,course:input.course,newVersion:crypto.newVersion});
+    return {http:result.ok?200:result.status==="INVALID_INPUT"?400:result.status==="STUDENT_AUTH_REQUIRED"?401:503,body:result};
+   }
+   if(input?.action==="nickname-progress-save"&&exact(input,["action","course","event"])){
+    // S6 saves learning/building only. Client-reported quiz scores are not accepted on this identity until S8.
+    if(!["visit","finish"].includes(input.event?.kind))return reply(400,"INVALID_INPUT");
+    const result=await saveLearningActivity({db,resolveStudent,course:input.course,event:input.event,clock:clock.now,newVersion:crypto.newVersion});
+    return {http:result.ok?200:result.status==="INVALID_INPUT"?400:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="PROGRESS_CONFLICT"?409:503,body:result};
+   }
    if(input?.action==="nickname-progress-read"&&exact(input,["action"])){
     // The nickname session, not a caller-supplied student ID or legacy family record, owns this read.
-    const resolveStudent=async()=>{const found=await readSession(token);return found?{role:"student",environment:"private-preview",studentId:found.account.studentId}:null;};
     const resolveProfile=async id=>{const found=await readSession(token);return found?.account.studentId===id?{id,name:found.account.nickname}:null;};
     const result=await readStudentProgress({db,resolveStudent,resolveProfile});
     return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:503,body:result};
