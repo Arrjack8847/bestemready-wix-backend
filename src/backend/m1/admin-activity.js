@@ -48,7 +48,7 @@ export function projectSchedulingAudit(s,a,studentId=null){
  }
  return rows;
 }
-export async function adminActivity({input,db,clock,resolveStaff,membershipCryptoFor}){
+export async function adminActivity({input,db,clock,resolveStaff,membershipCryptoFor,pageSize=20}){
  if(!exact(input,["action","page","category","days","nickname"])||input.action!=="admin-activity"||!Number.isInteger(input.page)||input.page<1||input.page>1000||!categories.includes(input.category)||![7,30,90].includes(input.days)||!(input.nickname===""||nick(input.nickname)))return fail("INVALID_INPUT");
  try{
  const a=await resolveStaff();if(!permit(a))return fail("ADMIN_ACCESS_REQUIRED");
@@ -72,6 +72,6 @@ export async function adminActivity({input,db,clock,resolveStaff,membershipCrypt
  if(fresh.version!==snap.version||JSON.stringify(fresh.state)!==JSON.stringify(snap.state))return fail("ACTIVITY_CHANGED");
  if(rows.some(x=>x.at>now)||new Set(rows.map(x=>x.id)).size!==rows.length)throw Error("INVALID_ACTIVITY");
  const from=now-input.days*86400000,filtered=rows.filter(x=>x.at>=from&&(input.category==="all"||x.category===input.category)).sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id));
- return {ok:true,status:"ADMIN_ACTIVITY",page:input.page,total:filtered.length,days:input.days,category:input.category,nickname:student?.nickname??"",observedAt:now,items:filtered.slice((input.page-1)*20,input.page*20)};
+ return {ok:true,status:"ADMIN_ACTIVITY",page:input.page,total:filtered.length,days:input.days,category:input.category,nickname:student?.nickname??"",observedAt:now,items:filtered.slice((input.page-1)*pageSize,input.page*pageSize)};
  }catch{return fail("ACTIVITY_UNAVAILABLE");}
 }
