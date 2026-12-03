@@ -259,3 +259,11 @@ test("B8.2 expired unpaid renewal preserves dates and archives before replacemen
  assert.equal(ledger.history.length,0);assert.equal(ledger.closed.length,1);assert.equal(ledger.closed[0].reference,oldRef);
  assert.equal((await call({action:"parent-renewal-status"})).body.expiresAt,grant.expiresAt);
 });
+
+test("Recovery search tolerates unrelated null reference rows but still requires an exact unique match",async()=>{
+ const reference="p5-"+"f".repeat(32);
+ for(const [rows,expected] of [[[{id:"unrelated",reference_number:null},{id:"target",reference_number:reference}],"target"],[[{id:"unrelated"},{id:"target",reference_number:reference}],"target"],[[{id:"unrelated",reference_number:null}],null],[[{id:"target",reference_number:reference},{id:"other",reference_number:reference}],null]]){
+  const search=createSandboxCheckoutSearch({apiKey:"fixture",request:async()=>new Response(JSON.stringify({data:rows,total:rows.length,last_page:1}))});
+  assert.equal(await search(reference),expected);
+ }
+});
