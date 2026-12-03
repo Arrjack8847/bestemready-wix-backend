@@ -1,6 +1,6 @@
 // A9: verified parent-only deposit collection, fixed RM50 sandbox checkout.
 import {randomUUID} from "node:crypto";
-import {enrollmentMerchantConfirmed} from "./parent-payment-verification.js";
+import {enrollmentMerchantConfirmed,terminalUnpaidHistory} from "./parent-payment-verification.js";
 import {createSchedulingRepository} from "./booking/repository.js";
 import {deposits,closedDeposits} from "./booking/deposit-state.js";
 import {n4,digest,appendLedger,depositBalance,monthlyNoShows} from "./booking/automation-state.js";
@@ -37,7 +37,7 @@ export async function dispatchParentDeposit({input,db,crypto,clock,parentId,stud
  if(deposits(s).some(x=>x.childId===studentId&&x.parentId!==parentId)||n4(s).ledger.some(x=>x.childId===studentId&&x.parentId!==parentId))return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
  const terminal=(record,providerId,observation)=>{
   const q=observation?.provider;
-  return enrollmentMerchantConfirmed(observation)&&q.id===providerId&&q.reference_number===record.id&&amount(q.amount)&&String(q.currency).toUpperCase()==="MYR"&&["expired","canceled"].includes(q.status)&&Array.isArray(q.payments)&&q.payments.length===0?{providerId,status:q.status,observedAt:clock.now()}:null;
+  return enrollmentMerchantConfirmed(observation)&&q.id===providerId&&q.reference_number===record.id&&amount(q.amount)&&String(q.currency).toUpperCase()==="MYR"&&terminalUnpaidHistory(observation)?{providerId,status:q.status,observedAt:clock.now()}:null;
  };
  async function closeUnpaid(original,proof){
   for(let i=0;i<4;i++){
