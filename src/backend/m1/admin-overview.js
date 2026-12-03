@@ -15,7 +15,7 @@ export function resolveOverviewStaff({enabled,roster,key}){
   for(const r of rows){
    if(!r||Object.keys(r).length!==5||!/^staff-[a-z0-9-]{10,64}$/.test(r.staffId??"")||typeof r.name!=="string"||!r.name.trim()||r.name!==r.name.trim()||r.name.length>80||/[\x00-\x1f\x7f]/.test(r.name)||!hex(r.keyDigest)||typeof r.enabled!=="boolean"||!Array.isArray(r.permissions)||!r.permissions.includes("schedule:read")||r.permissions.some(p=>!known.includes(p))||new Set(r.permissions).size!==r.permissions.length||ids.has(r.staffId)||keys.has(r.keyDigest))return null;
    ids.add(r.staffId);keys.add(r.keyDigest);
-   if(timingSafeEqual(proof,Buffer.from(r.keyDigest,"hex"))&&r.enabled&&required.every(p=>r.permissions.includes(p)))match={staffId:r.staffId,displayName:r.name,version:digest(JSON.stringify(r))};
+   if(timingSafeEqual(proof,Buffer.from(r.keyDigest,"hex"))&&r.enabled&&required.every(p=>r.permissions.includes(p)))match={staffId:r.staffId,displayName:r.name,version:digest(JSON.stringify(r)),permissions:[...r.permissions]};
   }
   return match;
  }catch{return null;}
