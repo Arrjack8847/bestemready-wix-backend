@@ -5,7 +5,7 @@ import {createNicknameIdentity} from "../src/backend/m1/student-nickname-auth.js
 import {createStudentRateLimit} from "../src/backend/m1/student-auth/rate-limit.js";
 import {createSandboxPaymentLookup,validateEnrollmentPayment} from "../src/backend/m1/parent-payment-verification.js";
 import {test} from "node:test";import assert from "node:assert/strict";import {createSandboxMembershipRequest,createSandboxCheckoutSearch,dispatchParentCheckout,CHECKOUT_TERMS} from "../src/backend/m1/parent-membership-checkout.js";import {createAuthCrypto} from "../src/backend/m1/parent-auth/secure-auth-transport.js";
-const setup=()=>{const rows=new Map(),clock={now:()=>1700000000000},crypto=createAuthCrypto({VERCEL_ENV:"preview",PARENT_AUTH_SECRET:"0123456789abcdef".repeat(4)}),token=crypto.sessionToken(),accountId=crypto.identityDigest("parent-preview-session","parent@example.com"),parentId="qa-j2-"+accountId,date=x=>({$date:new Date(x).toISOString()});const db={get:async(c,id)=>structuredClone(rows.get(c+"/"+id)??null),insert:async(c,id,row)=>{const k=c+"/"+id;if(rows.has(k))return false;rows.set(k,structuredClone(row));return true;},replaceIfVersion:async(c,id,v,row)=>{const k=c+"/"+id;if(rows.get(k)?.stateVersion!==v)return false;rows.set(k,structuredClone(row));return true;}};rows.set("AuthSessions/"+crypto.sessionDigest(token),{sessionDigest:crypto.sessionDigest(token),accountId,accountType:"parent-test",createdAt:date(clock.now()),expiresAt:date(clock.now()+43200000),revokedAt:null,stateVersion:crypto.newVersion()});rows.set("Parents/"+parentId,{parentId,email:parentId+"@example.invalid",emailVerified:true,accountStatus:"preview-test"});rows.set("PrivacyConsents/"+parentId+"-consent",{parentId,noticeVersion:"preview-fictional-v1",acceptedAt:date(clock.now())});return {db,rows,clock,crypto,token,parentId};};
+const setup=(email="parent@example.com")=>{const rows=new Map(),clock={now:()=>1700000000000},crypto=createAuthCrypto({VERCEL_ENV:"preview",PARENT_AUTH_SECRET:"0123456789abcdef".repeat(4)}),token=crypto.sessionToken(),accountId=crypto.identityDigest("parent-preview-session",email),parentId="qa-j2-"+accountId,date=x=>({$date:new Date(x).toISOString()});const db={get:async(c,id)=>structuredClone(rows.get(c+"/"+id)??null),insert:async(c,id,row)=>{const k=c+"/"+id;if(rows.has(k))return false;rows.set(k,structuredClone(row));return true;},replaceIfVersion:async(c,id,v,row)=>{const k=c+"/"+id;if(rows.get(k)?.stateVersion!==v)return false;rows.set(k,structuredClone(row));return true;}};rows.set("AuthSessions/"+crypto.sessionDigest(token),{sessionDigest:crypto.sessionDigest(token),accountId,accountType:"parent-test",createdAt:date(clock.now()),expiresAt:date(clock.now()+43200000),revokedAt:null,stateVersion:crypto.newVersion()});rows.set("Parents/"+parentId,{parentId,email:parentId+"@example.invalid",emailVerified:true,accountStatus:"preview-test"});rows.set("PrivacyConsents/"+parentId+"-consent",{parentId,noticeVersion:"preview-fictional-v1",acceptedAt:date(clock.now())});return {db,rows,clock,crypto,token,parentId};};
 const input={action:"parent-checkout-create",accepted:true,termsVersion:CHECKOUT_TERMS},url="https://securecheckout.sandbox.hit-pay.com/payment-request/test/checkout";
 test("P5 fixed RM360 provider request only to sandbox, no automatic activation",async()=>{let calls=0;const ref="p5-"+"a".repeat(32);const p=createSandboxMembershipRequest({apiKey:"test",request:async(u,o)=>{calls++;assert.equal(u,"https://api.sandbox.hit-pay.com/v1/payment-requests");assert.equal(o.method,"POST");assert.equal(o.redirect,"error");assert.equal(o.headers["Content-Type"],"application/x-www-form-urlencoded");assert.equal(o.headers["X-BUSINESS-API-KEY"],"test");assert.equal(o.headers["X-Requested-With"],"XMLHttpRequest");const b=Object.fromEntries(new URLSearchParams(o.body));assert.equal(b.amount,"360.00");assert.equal(b.send_email,"false");assert.equal(b.send_sms,"false");assert.equal(b.expires_after,"30 mins");assert.equal(b.webhook,undefined);assert.equal(b.currency,"MYR");assert.equal(b.reference_number,ref);assert.equal(b.allow_repeated_payments,"false");assert.equal(b.email,undefined);return new Response(JSON.stringify({id:"test-1",url,reference_number:ref,amount:"360.00",currency:"myr",status:"pending"}));}});assert.deepEqual(await p(ref),{providerId:"test-1",checkoutUrl:url});assert.equal(calls,1);});
 test("P5 requires verified consent, prevents duplicate provider dispatch and returns only pending",async()=>{const f=setup();let calls=0;const providerFor=async()=>async()=>{calls++;return {providerId:"test-1",checkoutUrl:url};};assert.equal((await dispatchParentCheckout({...f,token:"",input,providerFor})).http,401);assert.equal((await dispatchParentCheckout({...f,input:{...input,amount:1},providerFor})).http,400);const result=await Promise.all([dispatchParentCheckout({...f,input,providerFor}),dispatchParentCheckout({...f,input,providerFor})]);assert.ok(result.some(x=>x.body.status==="PAYMENT_PENDING"));assert.equal(calls,1);assert.equal((await dispatchParentCheckout({...f,input:{action:"parent-checkout-status"},providerFor})).body.status,"PAYMENT_PENDING");assert.equal((await dispatchParentCheckout({...f,input,providerFor})).body.status,"PAYMENT_PENDING");assert.equal(calls,1);assert.equal([...f.rows.keys()].some(k=>k.startsWith("Membership")||k.startsWith("Children/")),false);f.rows.delete("PrivacyConsents/"+f.parentId+"-consent");assert.equal((await dispatchParentCheckout({...f,input,providerFor})).http,401);});
@@ -160,4 +160,35 @@ test("B5 revalidates terminal evidence before a fresh create",async()=>{
  assert.equal((await dispatchParentCheckout({...args,input:verification})).body.status,"CHECKOUT_AVAILABLE");
  payments=[{id:"late",status:"succeeded"}];
  assert.equal((await dispatchParentCheckout({...args,input})).body.status,"RECONCILIATION_REQUIRED");assert.equal(creates,1);
+});
+
+test("B7.4 simultaneous verification and replay persist exactly one payment binding",async()=>{
+ const f=setup();let reference,posts=0;
+ const providerFor=async()=>async x=>{reference=x;posts++;return {providerId:"test-1",checkoutUrl:url};};
+ await dispatchParentCheckout({...f,input,providerFor});
+ const args={...f,input:verification,providerFor,lookupFor:async()=>async()=>evidence(reference)};
+ const results=await Promise.all(Array.from({length:8},()=>dispatchParentCheckout(args)));
+ assert.ok(results.some(x=>x.body.status==="PAYMENT_VERIFIED"));
+ assert.equal((await dispatchParentCheckout(args)).body.status,"PAYMENT_VERIFIED");
+ const records=[...f.rows.values()].filter(x=>x.stateJson).map(x=>JSON.parse(x.stateJson));
+ assert.equal(records.filter(x=>x.scope==="m1-p6-payment-binding").length,1);
+ assert.equal(records.filter(x=>x.status==="verified").length,1);
+ assert.equal(posts,1);
+});
+test("B7.4 competing parents cannot consume the same provider payment ID",async()=>{
+ const f=setup(),g=setup("other@example.com");
+ for(const [k,v] of g.rows)f.rows.set(k,v);
+ g.db=f.db;
+ let ref1,ref2;
+ await dispatchParentCheckout({...f,input,providerFor:async()=>async x=>{ref1=x;return {providerId:"test-1",checkoutUrl:url};}});
+ await dispatchParentCheckout({...g,input,providerFor:async()=>async x=>{ref2=x;return {providerId:"test-2",checkoutUrl:url};}});
+ assert.notEqual(ref1,ref2);
+ const a={...f,input:verification,lookupFor:async()=>async()=>evidence(ref1)};
+ const b={...g,input:verification,lookupFor:async()=>async()=>evidence(ref2,{id:"test-2"})};
+ const outcomes=await Promise.all([dispatchParentCheckout(a),dispatchParentCheckout(b)]);
+ assert.equal(outcomes.filter(x=>x.body.status==="PAYMENT_VERIFIED").length,1);
+ assert.equal(outcomes.filter(x=>x.body.status==="PAYMENT_REVIEW_REQUIRED").length,1);
+ const records=[...f.rows.values()].filter(x=>x.stateJson).map(x=>JSON.parse(x.stateJson));
+ assert.equal(records.filter(x=>x.scope==="m1-p6-payment-binding").length,1);
+ assert.equal(records.filter(x=>x.status==="verified").length,1);
 });
