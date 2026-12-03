@@ -1,4 +1,5 @@
 // S2 independent QA sessions. Reuses S1 account authority and existing student crypto.
+import {createQuizService} from "./student-quiz.js";
 import {ensureStudentProgress} from "./student-progress.js";
 import {saveLearningActivity} from "./student-progress-save.js";
 import {readStudentProgress} from "./student-progress-read.js";
@@ -44,6 +45,7 @@ export function createNicknameIdentity({db,crypto,clock,rate}){
  async function dispatch(input,token=""){
   try{
    const resolveStudent=async()=>{const found=await readSession(token);return found?{role:"student",environment:"private-preview",studentId:found.account.studentId}:null;};
+   if(["nickname-quiz-start","nickname-quiz-submit"].includes(input?.action))return createQuizService({db,resolveStudent,rate,clock:clock.now,newVersion:crypto.newVersion})(input);
    if(input?.action==="nickname-course-select"&&exact(input,["action","course"])){
     if(input.course!=="robot")return reply(400,"INVALID_INPUT");
     const result=await ensureStudentProgress({db,resolveStudent,course:input.course,newVersion:crypto.newVersion});
