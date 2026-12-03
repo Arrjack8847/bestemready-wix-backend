@@ -56,7 +56,19 @@ export async function adminOverviewPost(req){
   const request=(url,o)=>fetch(url,{method:o.method,headers:o.headers,...(o.body===undefined?{}:{body:o.body}),redirect:'error',timeout:10000});
   const db=createWixStore(env,request),clock={now:()=>Date.now()};
   const qa=async()=>createQaAdminAuth({config:await secret('M1_QA_ADMIN_AUTH_V1'),db,clock});
-  if(login){const result=await (await qa()).login(input.username,input.password);return reply(result.ok?200:result.status==='ADMIN_LOGIN_LIMIT'?429:403,result);}
+  if(login){
+   let auth;
+   try{auth=await qa();}catch{return reply(503,{ok:false,status:'ADMIN_CONFIG_REQUIRED'});}
+   try{
+    const result=await auth.login(input.username,input.password);
+    return reply(result.ok?200:result.status==='ADMIN_LOGIN_LIMIT'?429:403,result.ok||result.status==='ADMIN_LOGIN_LIMIT'?result:{ok:false,status:'ADMIN_CREDENTIALS_INVALID'});
+   }catch(e){
+    const message=e instanceof Error?e.message:'';
+    const status=message==='ADMIN_SESSION_UNCONFIRMED'?'ADMIN_SESSION_UNCONFIRMED':/^(WIX_|INVALID_WIX_|RATE_|INVALID_RATE_)/.test(message)?'ADMIN_STORAGE_UNAVAILABLE':'ADMIN_AUTH_RUNTIME_UNAVAILABLE';
+    console.warn('M1_QA_ADMIN_LOGIN_FAILURE',status);
+    return reply(503,{ok:false,status});
+   }
+  }
   if(logout){const result=await (await qa()).logout(token);return reply(200,result);}
   const resolveStaff=async()=>token?await (await qa()).actor(token):resolveOverviewStaff({enabled:await secret('COMBINED_STAFF_ENABLED'),roster:await secret('COMBINED_STAFF_ROSTER_JSON'),key});
   if(!await resolveStaff())return reply(403,{ok:false,status:'ADMIN_ACCESS_REQUIRED'});
