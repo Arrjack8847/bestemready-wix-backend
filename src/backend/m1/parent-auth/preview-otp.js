@@ -43,7 +43,7 @@ export function createPreviewOtp({store,crypto,mailer,clock,recipient,accountTyp
     });
     if(!result.ok)return result;
     // Never log or return the plaintext OTP.
-    try{await mailer.sendParentCode(recipient,result.code,300000,result.challengeId);return {ok:true,status:"CODE_SENT"};}catch{return {ok:false,status:"DELIVERY_UNCONFIRMED"};}
+    try{await mailer.sendParentCode(recipient,result.code,300000,result.challengeId);return {ok:true,status:"CODE_SENT"};}catch{console.warn("M1_OTP_DELIVERY_UNCONFIRMED");return {ok:false,status:"DELIVERY_UNCONFIRMED"};}
   }
   async function verifyCode(code){
     if(typeof code!=="string"||!/^\d{6}$/.test(code))return {ok:false,status:"INVALID_OR_EXPIRED"};
