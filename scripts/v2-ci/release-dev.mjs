@@ -42,6 +42,7 @@ if(mode==='claim'){
   if(f.status==='modified'&&['package.json','src/backend/http-functions.js'].includes(p))continue;
   if(f.status==='added'&&/^(?:src\/backend\/v2\/|tests\/v2-|scripts\/v2-ci\/|docs\/v2-|\.github\/workflows\/v2-wix-cloud\.yml$)/.test(p))continue;
   if(f.status==='added'&&/^tests\/v2-/.test(p))continue;
+  if(f.status==='added'&&['scripts/v2-provider-acceptance.mjs','scripts/v2-reconciliation-acceptance.mjs'].includes(p))continue;
   throw Error('UNREVIEWED_BASELINE_CHANGE:'+p);
  }
  for(const [ref,value] of intents){const revision=ref.split('intent-').at(-1);if(value!==revision||verified.get(tag('verified',revision))!==revision)throw Error('UNRESOLVED_RELEASE_INTENT:'+revision)}
