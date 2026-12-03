@@ -2,7 +2,7 @@
 import {randomUUID} from "node:crypto";
 import {enrollmentMerchantConfirmed} from "./parent-payment-verification.js";
 import {createSchedulingRepository} from "./booking/repository.js";
-import {deposits} from "./booking/deposit-state.js";
+import {deposits,closedDeposits} from "./booking/deposit-state.js";
 import {n4,digest,appendLedger,depositBalance,monthlyNoShows} from "./booking/automation-state.js";
 import {POLICY,businessDay} from "./booking/policy.js";
 import {readInitialMembership} from "./membership-status.js";
@@ -35,10 +35,36 @@ export async function dispatchParentDeposit({input,db,crypto,clock,parentId,stud
  async function present(s){if(!await authorized())return reply(401,"NOT_AUTHORIZED");const p=project(s),d=p.deposit;return reply(200,"DEPOSIT_STATUS",{deposit:{month:p.month,required:p.required,held:p.held,due:p.due,amountMinor:5000,currency:"MYR",status:d?d.status==="pending"&&url(d.checkoutUrl)?"pending":"reconciliation-required":p.held===5000?"held":p.required?"required":"clear",checkoutUrl:d?.status==="pending"&&url(d.checkoutUrl)?d.checkoutUrl:null}});}
  let snap=await repo.read(),s=snap.state,p=project(s),d=p.deposit;
  if(deposits(s).some(x=>x.childId===studentId&&x.parentId!==parentId)||n4(s).ledger.some(x=>x.childId===studentId&&x.parentId!==parentId))return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+ const terminal=(record,providerId,observation)=>{
+  const q=observation?.provider;
+  return enrollmentMerchantConfirmed(observation)&&q.id===providerId&&q.reference_number===record.id&&amount(q.amount)&&String(q.currency).toUpperCase()==="MYR"&&["expired","canceled"].includes(q.status)&&Array.isArray(q.payments)&&q.payments.length===0?{providerId,status:q.status,observedAt:clock.now()}:null;
+ };
+ async function closeUnpaid(original,proof){
+  for(let i=0;i<4;i++){
+   const currentSnap=await repo.read(),current=deposits(currentSnap.state).find(x=>x.id===original.id);
+   if(!await authorized())return reply(401,"NOT_AUTHORIZED");
+   if(!current){
+    const saved=closedDeposits(currentSnap.state).find(x=>x.id===original.id);
+    return saved?.childId===studentId&&saved.parentId===parentId&&saved.terminalProof.providerId===proof.providerId&&saved.terminalProof.status===proof.status?present(currentSnap.state):reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+   }
+   if(current.childId!==studentId||current.parentId!==parentId||current.requestKey!==original.requestKey||current.month!==original.month||!["dispatching","pending"].includes(current.status)||(current.status==="pending"&&current.providerId!==proof.providerId))return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+   const next={...currentSnap.state,deposits:deposits(currentSnap.state).filter(x=>x.id!==original.id),closedDeposits:[...closedDeposits(currentSnap.state),{...current,terminalProof:proof}]};
+   const saved=await repo.compareAndSet(currentSnap.version,next);
+   if(saved.status==="conflict")continue;
+   if(saved.status!=="committed")return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+   return present((await repo.read()).state);
+  }
+  return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+ }
  if(input.action==="parent-deposit-status")return present(s);
  if(input.action==="parent-deposit-create"){
  if(d||!p.required||p.due!==0)return present(s);
  if(!await eligible())return reply(409,"MEMBERSHIP_REQUIRED");
+ const prior=closedDeposits(s).filter(x=>x.childId===studentId&&x.parentId===parentId).at(-1);
+ if(prior){
+  const providerId=prior.terminalProof.providerId,proof=terminal(prior,providerId,await (await lookupFor())(providerId));
+  if(!proof||proof.status!==prior.terminalProof.status)return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
+ }
  const provider=await depositProviderFor();
  d={id:"deposit-"+randomUUID(),...o,month:p.month,requestKey:digest(["a9-deposit",studentId,parentId,p.month,randomUUID()]),createdAt:clock.now(),status:"dispatching",amountMinor:5000,currency:"MYR",providerId:null,paymentId:null,eventKey:null,paidAt:null};
  const saved=await repo.compareAndSet(snap.version,{...s,deposits:[...deposits(s),d]});if(saved.status!=="committed")return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
@@ -53,6 +79,7 @@ export async function dispatchParentDeposit({input,db,crypto,clock,parentId,stud
   const search=await recoverySearchFor(),providerId=await search(d.id);
   if(!id(providerId))return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
   const observation=await (await lookupFor())(providerId),provider=observation?.provider;
+  const proof=terminal(d,providerId,observation);if(proof)return await closeUnpaid(d,proof);
   if(!enrollmentMerchantConfirmed(observation)||provider.id!==providerId||provider.reference_number!==d.id||!amount(provider.amount)||String(provider.currency).toUpperCase()!=="MYR"||!url(provider.url)||provider.allow_repeated_payments!==false||(provider.status!=="pending"&&!verifyDeposit({...d,providerId},observation)))return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
   const original=d;
   let recovered=false;
@@ -81,7 +108,9 @@ export async function dispatchParentDeposit({input,db,crypto,clock,parentId,stud
   if(provider.status==="pending")return present(s);
  }
  if(!d||d.status!=="pending")return present(s);
- const paymentId=verifyDeposit(d,await (await lookupFor())(d.providerId));if(!paymentId)return reply(409,"DEPOSIT_PAYMENT_UNVERIFIED");
+ const observation=await (await lookupFor())(d.providerId),proof=terminal(d,d.providerId,observation);
+ if(proof)return await closeUnpaid(d,proof);
+ const paymentId=verifyDeposit(d,observation);if(!paymentId)return reply(409,"DEPOSIT_PAYMENT_UNVERIFIED");
  for(let i=0;i<4;i++){
  snap=await repo.read();s=snap.state;const current=deposits(s).find(x=>x.id===d.id);
  if(!current||current.providerId!==d.providerId||current.childId!==studentId||current.parentId!==parentId)return reply(409,"DEPOSIT_RECONCILIATION_REQUIRED");
