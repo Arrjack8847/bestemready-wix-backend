@@ -1,3 +1,4 @@
+import {withinCentreHours} from "./centre-hours.js";
 import {withBookingNotice} from "./booking-notices.js";
 // B6: cancel the original and create its replacement in ONE canonical CAS.
 import {createHash,randomUUID} from "node:crypto";
@@ -40,7 +41,7 @@ export async function rescheduleParentBooking({input,db,crypto,clock,parentId,st
    const m=await readInitialMembership({db,crypto,clock,studentId,accountId});
    if(!await owns())return reply(401,"NOT_AUTHORIZED");
    const at=clock.now();if(at<now||!canCancel(old.startAt,at))return reply(409,"RESCHEDULE_CLOSED");
-   if(businessDay(at)!==businessDay(now)||!canBookSlot(target,at))return reply(400,"INVALID_SLOT");
+   if(businessDay(at)!==businessDay(now)||(!canBookSlot(target,at)||!withinCentreHours(s,target)))return reply(400,"INVALID_SLOT");
    const e=effectiveEligibility(s,{childId:studentId,parentId},{membership:m.status==="active"?"active":"inactive",deposit:"clear"},at);
    if(e.membership!=="active"||at>=m.expiresAt||target.endAt>m.expiresAt)return reply(403,"MEMBERSHIP_REQUIRED");
    if(e.deposit!=="clear")return reply(403,"DEPOSIT_REQUIRED");

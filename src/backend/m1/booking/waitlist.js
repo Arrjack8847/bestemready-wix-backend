@@ -1,3 +1,4 @@
+import {withinCentreHours} from "./centre-hours.js";
 // B7: Robotics-only FIFO waitlist, same canonical CAS item, no penalty for expiry.
 import {randomUUID} from "node:crypto";
 import {createSchedulingRepository} from "./repository.js";
@@ -45,13 +46,13 @@ async function promote(args,s){
  const blocked=new Set();let checked=0;
  for(const w of queue){
   if(blocked.has(w.startAt)||capacity(s,w)>=POLICY.capacityPerActivity)continue;
-  if(!canBookSlot(w,clock.now())){w.status="expired";continue;}
+  if((!canBookSlot(w,clock.now())||!withinCentreHours(s,w))){w.status="expired";continue;}
   if(checked++>=16)break;
   try{
    const accountId=await candidateAccount(args,w);
    if(!accountId){blocked.add(w.startAt);continue;}
    if(await eligibility(args,s,w,accountId)){w.status="ineligible";continue;}
-   const at=clock.now();if(at<now||!canBookSlot(w,at)){w.status="expired";continue;}
+   const at=clock.now();if(at<now||(!canBookSlot(w,at)||!withinCentreHours(s,w))){w.status="expired";continue;}
    if(!await owner({db:args.db,studentId:w.childId,parentId:w.parentId,accountId})){blocked.add(w.startAt);continue;}
    const offeredAt=clock.now();if(offeredAt<at||offeredAt>=w.startAt){w.status="expired";continue;}
    w.status="offered";w.offeredAt=offeredAt;w.expiresAt=Math.min(offeredAt+POLICY.offerMs,w.startAt);
@@ -93,12 +94,12 @@ export async function dispatchWaitlist(args){
     if(prior)return owns(prior,args)&&same(prior,target)?result(s,"ALREADY_COMMITTED"):reply(409,"REQUEST_ID_CONFLICT");
     const old=a.waitlist.find(x=>owns(x,args)&&same(x,target)&&active(x));
     if(old)return result(s,"ALREADY_JOINED");
-    if(!canBookSlot(target,now))return reply(400,"INVALID_SLOT");
+    if((!canBookSlot(target,now)||!withinCentreHours(s,target)))return reply(400,"INVALID_SLOT");
     if(capacity(s,target)<POLICY.capacityPerActivity&&!hasQueue(s,target))return reply(409,"SLOT_AVAILABLE");
     w={...target,id:randomUUID(),childId:studentId,parentId,joinedAt:now,status:"queued",offeredAt:null,expiresAt:null,requestKey};
     const e=await eligibility(args,s,w,accountId);if(e)return reply(409,e);
     if(!await authorized())return reply(401,"NOT_AUTHORIZED");
-    w.joinedAt=clock.now();if(!canBookSlot(w,w.joinedAt))return reply(409,"OFFER_CLOSED");
+    w.joinedAt=clock.now();if((!canBookSlot(w,w.joinedAt)||!withinCentreHours(s,w)))return reply(409,"OFFER_CLOSED");
     a.waitlist.push(w);status="JOINED";
    }else{
     w=a.waitlist.find(x=>x.id===input.offerId&&owns(x,args));
@@ -108,10 +109,10 @@ export async function dispatchWaitlist(args){
      if(!active(w))return reply(409,"OFFER_CLOSED");
      w.status="declined";status="DECLINED";
     }else{
-     if(w.status!=="offered"||now>=w.expiresAt||!canBookSlot(w,now))return reply(409,"OFFER_CLOSED");
+     if(w.status!=="offered"||now>=w.expiresAt||(!canBookSlot(w,now)||!withinCentreHours(s,w)))return reply(409,"OFFER_CLOSED");
      const e=await eligibility(args,s,w,accountId);if(e)return reply(409,e);
      if(!await authorized())return reply(401,"NOT_AUTHORIZED");
-     const at=clock.now();if(at<now||at>=w.expiresAt||!canBookSlot(w,at))return reply(409,"OFFER_CLOSED");
+     const at=clock.now();if(at<now||at>=w.expiresAt||(!canBookSlot(w,at)||!withinCentreHours(s,w)))return reply(409,"OFFER_CLOSED");
      if(capacity(s,w)>POLICY.capacityPerActivity||s.bookings.some(b=>b.bookingId===w.id))return reply(409,"COMMIT_UNCONFIRMED");
      w.status="accepted";s.bookings.push({bookingId:w.id,childId:studentId,parentId,day:w.day,activity:w.activity,startAt:w.startAt,endAt:w.endAt,bookingStatus:"booked",revision:randomUUID(),createdAt:at,updatedAt:at});status="ACCEPTED";queueNotice(a,"waitlist-accepted",w,w.id,at);
     }

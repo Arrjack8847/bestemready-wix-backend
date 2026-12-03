@@ -1,3 +1,4 @@
+import {centreWeek,hoursForDay} from "./booking/centre-hours.js";
 // B3: use canonical schedule validation and the same seat count as booking creation.
 import {POLICY,DAY,businessDay,dayStart,slot,canBookSlot} from "./booking/policy.js";
 import {createSchedulingRepository,validateSchedule} from "./booking/repository.js";
@@ -9,13 +10,13 @@ export function projectAvailability(state,now,membership){
  const days=[],today=dayStart(businessDay(now));
  for(let d=0;d<=POLICY.advanceDays;d++){
   const day=businessDay(today+d*DAY),slots=[];
-  for(const hour of POLICY.openHours){
+  for(const hour of hoursForDay(state,day)){
    const s=slot(day,hour,"robotics");if(!canBookSlot(s,now))continue;
    slots.push({hour,startAt:s.startAt,endAt:s.endAt,remaining:remainingSeats(state,s),withinMembership:membership.status==="active"&&s.endAt<=membership.expiresAt});
   }
   days.push({day,slots});
  }
- return {timeZone:POLICY.timeZone,activity:"robotics",capacity:POLICY.capacityPerActivity,advanceDays:POLICY.advanceDays,serverNow:now,membershipStatus:membership.status,days};
+ return {timeZone:POLICY.timeZone,activity:"robotics",capacity:POLICY.capacityPerActivity,advanceDays:POLICY.advanceDays,serverNow:now,membershipStatus:membership.status,days,...(state.centreHours?{operatingWeek:centreWeek(state)}:{})};
 }
 export async function readBookingAvailability({db,crypto,clock,studentId,accountId}){
  const repo=createSchedulingRepository({db,clock:clock.now}),snapshot=await repo.read();

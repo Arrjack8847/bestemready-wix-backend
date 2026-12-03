@@ -1,3 +1,4 @@
+import {validateCentreHours} from "./centre-hours.js";
 import {validateLearning} from "./learning-state.js";
 // Bounded private test aggregate; no automatic migration or production capability.
 // Conditional replacement is atomic at one Wix item; never split capacity and child limits into separate writes.
@@ -14,7 +15,7 @@ const MAX_BYTES=200000,MAX_ROWS=1000;
 const empty=scope=>({scope,bookings:[],commands:[]});
 const occupying=b=>["booked","attended","checked-out","held-unpaid","no-show","excused"].includes(b.bookingStatus);
 export function validateSchedule(s,scope=COMBINED_SCOPE){
- if(s?.scope!==scope||Object.keys(s).some(k=>!["scope","bookings","commands","n4","n5","checkins","noticeDelivery","deposits","refunds","learning"].includes(k))||!Array.isArray(s.bookings)||s.bookings.length>MAX_ROWS||s.bookings.some(b=>!validateBooking(b)))throw Error("INVALID_SCHEDULE");
+ if(s?.scope!==scope||Object.keys(s).some(k=>!["scope","bookings","commands","n4","n5","checkins","noticeDelivery","deposits","refunds","learning","centreHours"].includes(k))||!Array.isArray(s.bookings)||s.bookings.length>MAX_ROWS||s.bookings.some(b=>!validateBooking(b)))throw Error("INVALID_SCHEDULE");
  const commands=s.commands??[];
  if(!Array.isArray(commands)||commands.length>2000||commands.some(c=>!c||Object.keys(c).length!==4||!["key","fingerprint","bookingId","at"].every(k=>Object.hasOwn(c,k))||! /^[a-f0-9]{64}$/.test(c.key??"")||! /^[a-f0-9]{64}$/.test(c.fingerprint??"")||typeof c.bookingId!=="string"||!Number.isSafeInteger(c.at)||c.at<=0)||new Set(commands.map(c=>c.key)).size!==commands.length)throw Error("INVALID_COMMANDS");
  const ids=new Set(),intervals=new Map(),slots=new Map();
@@ -26,7 +27,7 @@ export function validateSchedule(s,scope=COMBINED_SCOPE){
   const count=(slots.get(key)??0)+1;if(count>POLICY.capacityPerActivity)throw Error("CAPACITY");slots.set(key,count);
  }
  if(commands.some(c=>!ids.has(c.bookingId)))throw Error("ORPHAN_COMMAND");
- validateN4(s);validateN5(s);validateCheckins(s);validateDeliveries(s);validateDeposits(s);validateLearning(s);
+ validateCentreHours(s);validateN4(s);validateN5(s);validateCheckins(s);validateDeliveries(s);validateDeposits(s);validateLearning(s);
  const json=JSON.stringify(s);if(Buffer.byteLength(json)>MAX_BYTES)throw Error("SCHEDULE_LIMIT");
  return json;
 }
@@ -38,7 +39,7 @@ export function createSchedulingRepository({db,newId=randomUUID,clock=Date.now})
   if(!row)return {version:null,state:empty(scope)};
   if(row.environment!=="private-preview"||typeof row.stateVersion!=="string"||!row.stateVersion||typeof row.stateJson!=="string"||Buffer.byteLength(row.stateJson)>MAX_BYTES)throw Error("INVALID_SCHEDULE_ROW");
   const state=JSON.parse(row.stateJson);validateSchedule(state,scope);
-  const now=clock();if(!Number.isSafeInteger(now)||now<=0||state.bookings.some(b=>b.createdAt>now||b.updatedAt>now)||(state.learning??[]).some(r=>r.authorizedAt>now||r.startedAt>now||r.endedAt>now)||(state.commands??[]).some(c=>c.at>now)||(state.n4?.waitlist??[]).some(w=>w.joinedAt>now||(w.offeredAt!==null&&w.offeredAt>now)))throw Error("FUTURE_RECORD");
+  const now=clock();if(!Number.isSafeInteger(now)||now<=0||(state.centreHours?.updatedAt??0)>now||state.bookings.some(b=>b.createdAt>now||b.updatedAt>now)||(state.learning??[]).some(r=>r.authorizedAt>now||r.startedAt>now||r.endedAt>now)||(state.commands??[]).some(c=>c.at>now)||(state.n4?.waitlist??[]).some(w=>w.joinedAt>now||(w.offeredAt!==null&&w.offeredAt>now)))throw Error("FUTURE_RECORD");
   return {version:row.stateVersion,state};
  }
  return {read,async compareAndSet(expected,state){
