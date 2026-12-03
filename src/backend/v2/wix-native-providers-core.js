@@ -1,0 +1,22 @@
+// Native, server-only provider preparation. No endpoint mounts and no live authority.
+import {requireQaRuntime} from './wix-qa-runtime.js';
+import {createNativePortalOtpMailer,createNativeParentCrypto,validPreviewEmail} from './secure-auth-transport.js';
+import {createNativeStudentAuthCrypto} from './student-auth-crypto.js';
+import {createNativeOneOffSandboxTransport} from './hitpay-one-off.js';
+export async function prepareNativeProviders({runtime,getSecretValue,selectRecipient,reserveEmail,resolveApprovedReviewOrigin,resolveRequestId}={}){
+ requireQaRuntime(runtime);
+ if(typeof getSecretValue!=='function'||typeof selectRecipient!=='function'||typeof reserveEmail!=='function'||typeof resolveApprovedReviewOrigin!=='function')throw Error('NATIVE_PROVIDER_ADMISSION_REQUIRED');
+ const get=async name=>{const s=(await getSecretValue(name))?.value;if(typeof s!=='string'||!s.trim())throw Error('PROVIDER_SECRET_REQUIRED:'+name);return s};
+ // Separate server-side keys, never substituted for one another.
+ const [parentSecret,studentSecret,apiKey,sender,hitpayKey,webhookSalt]=await Promise.all(['PARENT_AUTH_SECRET','STUDENT_AUTH_SECRET','RESEND_API_KEY','PARENT_PREVIEW_VERIFIED_SENDER','HITPAY_SANDBOX_API_KEY','HITPAY_SANDBOX_WEBHOOK_SALT'].map(get));
+ const parentCrypto=createNativeParentCrypto({runtime,secret:parentSecret}),studentCrypto=createNativeStudentAuthCrypto({runtime,secret:studentSecret});
+ if(parentSecret.toLowerCase()===studentSecret.toLowerCase()||!validPreviewEmail(sender)||sender==='onboarding@resend.dev'||!/^[!-~]+$/.test(apiKey)||!/^[!-~]+$/.test(hitpayKey))throw Error('NATIVE_PROVIDER_CONFIGURATION_REQUIRED');
+ const review=await resolveApprovedReviewOrigin();
+ if(review?.protected!==true||typeof review.origin!=='string')throw Error('PROTECTED_REVIEW_REQUIRED');
+ const checkout=createNativeOneOffSandboxTransport({runtime,apiKey:hitpayKey,approvedOrigin:review.origin,returnUrl:review.origin+'/parent/payment-return',resolveRequestId});
+ return Object.freeze({parentCrypto,studentCrypto,checkout,async mailerFor(userRequest,email,action){
+  // Exact existing policy: explicit request, verified recipient admission and durable budget before delivery.
+  if(action!=='otp/request'||!validPreviewEmail(email)||await selectRecipient(userRequest,email,action)!==true||await reserveEmail(userRequest,email)!==true)throw Error('EMAIL_ADMISSION_DENIED');
+  return createNativePortalOtpMailer({runtime,recipient:email,sender,apiKey});
+ },async verifyInboxWith(callback){if(typeof callback!=='function')throw Error('INBOX_VERIFIER_REQUIRED');return callback(webhookSalt)}});
+}
