@@ -2,16 +2,12 @@
 // dispatch an operation. Wix must authorize the session and resource itself.
 import {createHmac, randomBytes, timingSafeEqual} from 'crypto';
 import {allowedRoute} from './cloud-business-wire.js';
-import {validBridgeKey, site} from './cloud-probe-protocol.js';
+import {validBridgeKey, site, originOK} from './cloud-probe-protocol.js';
 
 const fields=['revision','origin','at','nonce','method','operation','requestId','payload','sessionCookie'];
 const hex=(value,size)=>typeof value==='string'&&value.length===size&&/^[a-f0-9]+$/.test(value);
 const exact=(value,names)=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===names.length&&names.every(name=>Object.hasOwn(value,name));
 const token=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
-const originValid=value=>{
- try {const url=new URL(value);return url.origin===value&&url.protocol==='https:'&&url.hostname.endsWith('.vercel.app')&&!url.port&&!url.username&&!url.password;}
- catch {return false;}
-};
 const cookieValid=value=>value===null||typeof value==='string'&&value.length<=512&&/^(?:__Host-bsr-v2-student|__Host-bsr-v2-parent-proof)=[A-Za-z0-9_-]{43}$/.test(value);
 function safeJson(value,depth=0){
  if(depth>12)return false;
@@ -29,7 +25,7 @@ function payloadValid(value,method){
  try {return Buffer.byteLength(JSON.stringify(value),'utf8')<=16384;} catch {return false;}
 }
 function valid(value){
- return hex(value?.revision,40)&&originValid(value.origin)&&Number.isSafeInteger(value.at)&&value.at>0&&hex(value.nonce,64)&&allowedRoute(value.method,value.operation)&&token(value.requestId)&&payloadValid(value.payload,value.method)&&cookieValid(value.sessionCookie);
+ return hex(value?.revision,40)&&originOK(value.origin)&&Number.isSafeInteger(value.at)&&value.at>0&&hex(value.nonce,64)&&allowedRoute(value.method,value.operation)&&token(value.requestId)&&payloadValid(value.payload,value.method)&&cookieValid(value.sessionCookie);
 }
 const mac=(key,envelope)=>createHmac('sha256',Buffer.from(key,'hex')).update(JSON.stringify(['v2-native-business-invocation-v1',site,fields.map(name=>envelope[name])])).digest('hex');
 export function createNativeBusinessInvocation({key,revision,origin,method,operation,requestId,payload,sessionCookie=null,now=Date.now(),nonce=randomBytes(32).toString('hex')}={}){
