@@ -22,7 +22,7 @@ const sessionFieldsOnly=row=>Object.fromEntries(sessionFields.map(k=>[k,row[k]])
 const sameSession=(a,b)=>Boolean(a&&b&&sessionFields.every(k=>a[k]===b[k]));
 const reply=(http,status,more={})=>({http,body:{ok:http===200,status,...more}});
 const exact=(v,keys)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
-export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor}){
+export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor,academicAdmission=studentLearning}){
  async function readSession(token){
   if(!tokenOK(token))return null;
   const digest=crypto.sessionDigest(token),row=await db.get(S,digest),now=clock.now();
@@ -55,7 +55,7 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
  async function dispatch(input,token=""){
   try{
    const resolveStudent=async()=>{const found=await readSession(token);return found?{role:"student",environment:"private-preview",studentId:found.account.studentId}:null;};
-   const learning=async start=>studentLearning({db,clock,crypto:await membershipCryptoFor(),start,resolveStudent:async()=>{const s=await readSession(token);return s?{childId:s.account.studentId,sessionToken:token}:null;}});
+   const learning=async start=>academicAdmission({db,clock,crypto:await membershipCryptoFor(),start,resolveStudent:async()=>{const s=await readSession(token);return s?{childId:s.account.studentId,sessionToken:token}:null;}});
    if(["nickname-learning-status","nickname-learning-start"].includes(input?.action)){
     if(!exact(input,["action"]))return reply(400,"INVALID_INPUT");
     if(!await readSession(token))return reply(401,"STUDENT_AUTH_REQUIRED");
