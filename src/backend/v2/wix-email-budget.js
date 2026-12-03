@@ -7,7 +7,8 @@ import {nativeQaProfile} from './wix-qa-namespace.js';
 import {reserveIntegratedEmail} from './preview-email-budget.js';
 import {validPreviewEmail} from './secure-auth-transport.js';
 // One shared hold; no caller flag or independent permit can open it.
-exportexport function createWixEmailBudget({runtime}={}){
+export function requireNativeEmailCutover(){throw Error('EMAIL_QUOTA_CUTOVER_NOT_ACCEPTED')}
+export function createWixEmailBudget({runtime}={}){
  const {shardKey,clock,profile}=requireQaRuntime(runtime);
  const collection=profile.collection;
  const key=Buffer.from(shardKey,'hex');
@@ -35,7 +36,6 @@ exportexport function createWixEmailBudget({runtime}={}){
  const crypto={newVersion:randomUUID,identityDigest:(purpose,email)=>digest('v2-email-recipient-v1',[purpose,email])};
  // Native cutover is intentionally unavailable until existing sender access and counter
  // continuity are evidenced. Do not replace this with an environment flag or caller assertion.
- function requireNativeEmailCutover(){throw Error('EMAIL_QUOTA_CUTOVER_NOT_ACCEPTED')}
  async function nativeEligibility(email){
   if(profile!==nativeQaProfile||!validPreviewEmail(email))return false;
   try{
