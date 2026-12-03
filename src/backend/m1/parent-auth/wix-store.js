@@ -32,7 +32,6 @@ export function createWixStore(env,request=fetch){
     return validateResponse(r,collection,id);
   }
   async function insert(collection,id,data){
-    if(collection==="NizarSchedulingPreview")throw Error("SCHEDULE_READ_ONLY");
     validate(collection,id);
     const r=await call(ROOT,"POST",{dataCollectionId:collection,dataItem:{id,data}});
     if(!r.ok){if(r.status===409)return false;throw Error("WIX_INSERT_UNCONFIRMED");}
@@ -40,7 +39,6 @@ export function createWixStore(env,request=fetch){
     return true;
   }
   async function replaceIfVersion(collection,id,expectedVersion,data){
-    if(collection==="NizarSchedulingPreview")throw Error("SCHEDULE_READ_ONLY");
     validate(collection,id);
     if(typeof expectedVersion!=="string"||!expectedVersion||typeof data.stateVersion!=="string"||data.stateVersion===expectedVersion)throw Error("INVALID_VERSION");
     const r=await call(ROOT+"/"+encodeURIComponent(id),"PUT",{dataCollectionId:collection,dataItem:{data},condition:{filter:{stateVersion:{$eq:expectedVersion}}}});
