@@ -71,7 +71,9 @@ export function createNicknameIdentity({db,crypto,clock,rate}){
    if(input?.action!=="nickname-login"||!exact(input,["action","nickname","pin"])||typeof input.nickname!=="string"||!/^[A-Za-z][A-Za-z0-9_-]{2,23}$/.test(input.nickname.trim())||typeof input.pin!=="string"||!/^\d{6}$/.test(input.pin))return reply(400,"INVALID_INPUT");
    const nickname=normalizeNickname(input.nickname),accountId=nicknameRecordId(nickname);
    // Bound attempts even for nonexistent accounts; identical rejection for bad nickname/PIN.
-   if(!await rate.reserve("global","m1-s2-login-v1",60,60000)||!await rate.reserve("payer","m1-s2-login:"+nickname,5,900000))return reply(429,"LOGIN_LIMIT");
+   if(!await rate.reserve("global","m1-s2-login-v1",60,60000))return reply(429,"LOGIN_LIMIT");
+   const reservation=await rate.reserveWithReceipt("payer","m1-s2-login:"+nickname,5,900000);
+   if(!reservation)return reply(429,"LOGIN_LIMIT");
    const account=await db.get(A,accountId),valid=validAccount(account,accountId);
    const good=await crypto.verifyPin(valid?account.studentId:"qa-j2-"+"0".repeat(64),input.pin,valid?account.pinHash:"0".repeat(32)+":"+"0".repeat(64));
    if(!valid||!good)return reply(401,"SIGN_IN_REFUSED");
@@ -84,6 +86,8 @@ export function createNicknameIdentity({db,crypto,clock,rate}){
    if(await db.insert(S,digest,row)!==true)throw Error("SESSION_INSERT_UNCONFIRMED");
    const saved=await readSession(nextToken);
    if(!saved||Object.keys(row).some(k=>saved.row[k]!==row[k]))throw Error("SESSION_UNCONFIRMED");
+   // Refund only this verified login reservation; failures retain their reservations.
+   try{await rate.releaseSuccessful(reservation);}catch{}
    return reply(200,"VERIFIED",{studentToken:nextToken,student:{id:account.studentId,name:account.nickname}});
   }catch{return reply(503,"AUTH_UNAVAILABLE");}
  }
