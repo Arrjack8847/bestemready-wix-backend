@@ -1,10 +1,9 @@
 // Separate purpose from diagnostics and business route admission.
 import {createHmac,randomBytes,timingSafeEqual} from 'crypto';
-import {validBridgeKey,site} from './cloud-probe-protocol.js';
+import {validBridgeKey,site,originOK} from './cloud-probe-protocol.js';
 import {nativeQaProfile} from './wix-qa-namespace.js';
 const namespace=nativeQaProfile.id;
 const hex=(x,n)=>typeof x==='string'&&x.length===n&&/^[a-f0-9]+$/.test(x);
-const originOK=o=>{try{const u=new URL(o);return u.origin===o&&u.protocol==='https:'&&u.hostname.endsWith('.vercel.app')&&!u.port&&!u.username&&!u.password}catch{return false}};
 const exact=(x,fields)=>!!x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===fields.length&&fields.every(k=>Object.hasOwn(x,k));
 const mac=(key,purpose,v)=>createHmac('sha256',Buffer.from(key,'hex')).update(JSON.stringify([purpose,site,namespace,v])).digest('hex');
 const equal=(a,b)=>hex(a,64)&&hex(b,64)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
