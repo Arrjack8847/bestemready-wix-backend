@@ -4,6 +4,7 @@ import {openAttestedNativeQaRuntime,verifyNativeSiteContext} from '../src/backen
 import {witnessId,witnessData} from '../src/backend/v2/wix-native-site-witness.js';
 import {nativeQaProfile as p,namespaceAnchorId as id} from '../src/backend/v2/wix-qa-namespace.js';
 import {namespaceBinding,requireQaRuntime,requireLiveAuthority} from '../src/backend/v2/wix-qa-runtime.js';
+import {createNativeBusinessInvocation} from '../src/backend/v2/native-business-invocation.js';
 import {createBootstrapChallenge} from '../src/backend/v2/cloud-bootstrap-wire.js';
 const k=n=>Array.from({length:32},(_,i)=>(i+n).toString(16).padStart(2,'0')).join('');
 const key=k(0),origin='https://review.example.vercel.app',revision='a'.repeat(40),now=1796280000000;
@@ -29,4 +30,10 @@ test('REST witness or either anchor mismatch fails closed',async()=>{
  const f=setup();f.rest.set(witnessId,{...witnessData,stateVersion:'wrong'});await assert.rejects(openAttestedNativeQaRuntime(f.options),/NATIVE_REST_WITNESS_MISMATCH/);
  const g=setup();g.local.set(id,{...anchor,keyBinding:'0'.repeat(64)});await assert.rejects(openAttestedNativeQaRuntime(g.options),/NATIVE_LOCAL_ANCHOR_MISMATCH/);
  const h=setup();h.rest.set(id,{...anchor,keyBinding:'0'.repeat(64)});await assert.rejects(openAttestedNativeQaRuntime(h.options),/NATIVE_QA_NAMESPACE_KEY_MISMATCH/);
+});
+
+test('business invocation attests same site and anchor without granting live authority',async()=>{
+ const f=setup();const invocation=createNativeBusinessInvocation({key,revision,origin,method:'POST',operation:'parent/status',requestId:'fixture-1',payload:{body:{}},now});
+ const runtime=await openAttestedNativeQaRuntime({...f.options,envelope:invocation,purpose:'business-invocation'});assert.equal(requireQaRuntime(runtime).profile,p);assert.equal(f.reads.length,4);assert.throws(()=>requireLiveAuthority(),/LIVE_AUTHORITY_NOT_ACCEPTED/);
+ const g=setup();await assert.rejects(openAttestedNativeQaRuntime({...g.options,envelope:invocation}),/NATIVE_CHALLENGE_DENIED/);await assert.rejects(openAttestedNativeQaRuntime({...g.options,purpose:'business-invocation'}),/NATIVE_CHALLENGE_DENIED/);assert.equal(g.reads.length,0);
 });
