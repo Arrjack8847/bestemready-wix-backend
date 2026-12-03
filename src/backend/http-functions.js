@@ -20,3 +20,7 @@ export function get_bsrHealth(request) {
 import { studentAuthOptions, studentAuthPost } from 'backend/m1/student-auth-endpoint';
 export function options_bsrStudentAuth(request) { return studentAuthOptions(request); }
 export async function post_bsrStudentAuth(request) { return studentAuthPost(request); }
+
+// A1 cloud administrative overview, independently authorized; no public CORS grant.
+import { adminOverviewPost } from 'backend/m1/admin-overview-endpoint';
+export async function post_bsrAdminOverview(request) { return adminOverviewPost(request); }

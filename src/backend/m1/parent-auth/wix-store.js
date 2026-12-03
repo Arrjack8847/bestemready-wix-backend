@@ -69,8 +69,15 @@ export function createWixStore(env,request=fetch){
   // Bounded, internal reconciliation query; never returns raw webhook payloads or browser-selected events.
   // Limit global charge candidates to receipt times after the student's checkout reservation.
   // If the window is too busy or incomplete, fail closed and require a dedicated worker.
+  // A1 fixed-purpose count: never return account rows, hashes or identifiers.
+  async function countPreviewStudents(){
+    const r=await call(ROOT+"/query","POST",{dataCollectionId:"M1StudentAccounts",query:{filter:{accountStatus:"preview-test"},paging:{limit:1}},consistentRead:true,returnTotalCount:true});
+    const rows=r.payload?.dataItems,total=r.payload?.pagingMetadata?.total;
+    if(!r.ok||!Number.isSafeInteger(total)||total<0||!Array.isArray(rows)||rows.length!==Math.min(total,1)||rows.some(x=>x.dataCollectionId!=="M1StudentAccounts"||!/^s1-[a-f0-9]{64}$/.test(x.id??"")||x.data?.accountStatus!=="preview-test"))throw Error("STUDENT_COUNT_UNCONFIRMED");
+    return total;
+  }
   return {
-    get,insert,replaceIfVersion,listFixtureChildren,
+    get,insert,replaceIfVersion,listFixtureChildren,countPreviewStudents,
     challengeStore:{
       async readStrong(key){
         const row=await get("AuthenticationChallenges",key);
