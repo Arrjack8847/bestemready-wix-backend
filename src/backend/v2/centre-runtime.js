@@ -123,6 +123,7 @@ export function createLocalCentreRuntime(options){
 // Explicit native QA composition; the same business core, never a live route.
 export function createNativeCentreRuntime({runtime,store,...options}){
  requireSharedQaStore(runtime,store);
- for(const name of ['resolveAdminSnapshot','resolveCentreAdminSnapshot','projectGrant','resolveVerifiedActivityEvidence','selectWaiter','timerPolicy'])if(typeof options[name]!=='function')throw Error('NATIVE_CENTRE_POLICY_REQUIRED:'+name);
+ for(const name of ['resolveAdminSnapshot','resolveCentreAdminSnapshot','projectGrant','resolveVerifiedActivityEvidence','selectWaiter'])if(typeof options[name]!=='function')throw Error('NATIVE_CENTRE_POLICY_REQUIRED:'+name);
+ if(!['authorization','student-start'].includes(options.timerPolicy))throw Error('NATIVE_CENTRE_POLICY_REQUIRED:timerPolicy');
  return createCentreCore({...options,store,scope:'isolated-wix-preview'});
 }

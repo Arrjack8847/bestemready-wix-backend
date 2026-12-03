@@ -16,7 +16,8 @@ const required=(obj,names)=>{for(const name of names)if(typeof obj?.[name]!=='fu
 function cookie(request){const rows=(request?.headers?.get('cookie')??'').split(';').map(x=>x.trim()).filter(x=>x.startsWith('__Host-bsr-v2-student='));const v=rows.length===1?rows[0].slice('__Host-bsr-v2-student='.length):'';return validToken(v)?v:null;}
 export async function prepareNativeSharedServices({runtime,context,resolveAdmission,providers,policy}={}){
  const {clock}=requireQaRuntime(runtime);
- required(policy,['selectApprovedConsent','resolvePeriod','resolveAdmin','initializeAcademic','resolveRecoverySnapshot','resolveDeviceSnapshot','resolveAdminSnapshot','resolveCentreAdminSnapshot','projectGrant','resolveVerifiedActivityEvidence','selectWaiter','timerPolicy','observePayment']);
+ required(policy,['selectApprovedConsent','resolvePeriod','resolveAdmin','initializeAcademic','resolveRecoverySnapshot','resolveDeviceSnapshot','resolveAdminSnapshot','resolveCentreAdminSnapshot','projectGrant','resolveVerifiedActivityEvidence','selectWaiter','observePayment']);
+ if(!['authorization','student-start'].includes(policy.timerPolicy))throw Error('NATIVE_POLICY_REQUIRED:timerPolicy');
  required(providers?.parentCrypto,['sessionDigest']);required(providers?.studentCrypto,['hashPin','verifyPin','sessionDigest','sessionToken','rateDigest']);
  const store=createSharedQaRequestStore({runtime,context,resolveAdmission});
  const consent=createNativeParentConsentAuthority({runtime,store,clock,crypto:providers.parentCrypto,selectApprovedConsent:policy.selectApprovedConsent});
