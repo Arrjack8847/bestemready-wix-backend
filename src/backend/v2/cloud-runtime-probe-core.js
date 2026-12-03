@@ -1,4 +1,5 @@
 import {validBridgeKey,verifyProbe,signProbeResult} from './cloud-probe-protocol.js';
+import {nativeQaProfile} from './wix-qa-namespace.js';
 import {validPreviewEmail} from './secure-auth-transport.js';
 // Only a verified, short-lived, exact-release server challenge may inspect configuration.
 // The probe never sends email, creates payment requests, reads family records, or issues business authority.
@@ -8,7 +9,7 @@ export async function inspectNativeRuntime({probe,revision,getSecretValue,clock=
  const [key,origin]=await Promise.all(['V2_REVIEW_BRIDGE_KEY','V2_REVIEW_ORIGIN'].map(read));
  if(!validBridgeKey(key)||!origin)return {status:503};
  if(!verifyProbe({key,probe,revision,origin,now:clock()}))return {status:403};
- const names=['WIX_DEV_DATA_API_KEY','V2_PHASE2_SHARD_KEY','PARENT_AUTH_SECRET','STUDENT_AUTH_SECRET','RESEND_API_KEY','PARENT_PREVIEW_VERIFIED_SENDER','HITPAY_SANDBOX_API_KEY','HITPAY_SANDBOX_WEBHOOK_SALT','HITPAY_BUSINESS_ID'];
+ const names=[nativeQaProfile.dataSecret,nativeQaProfile.shardSecret,nativeQaProfile.parentSecret,nativeQaProfile.studentSecret,'RESEND_API_KEY','PARENT_PREVIEW_VERIFIED_SENDER','HITPAY_SANDBOX_API_KEY','HITPAY_SANDBOX_WEBHOOK_SALT','HITPAY_BUSINESS_ID'];
  const [data,shard,parent,student,resend,sender,hitpay,salt,merchant]=await Promise.all(names.map(read));
  const printable=s=>/^[!-~]+$/.test(s);
  const distinct=[key,shard,parent,student].map(x=>x.toLowerCase());

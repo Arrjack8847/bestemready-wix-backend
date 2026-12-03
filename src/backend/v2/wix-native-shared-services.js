@@ -14,8 +14,9 @@ import {verifiedPaymentEvent} from './payment-inbox.js';
 const validToken=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{43}$/.test(x);
 const required=(obj,names)=>{for(const name of names)if(typeof obj?.[name]!=='function')throw Error('NATIVE_POLICY_REQUIRED:'+name)};
 function cookie(request){const rows=(request?.headers?.get('cookie')??'').split(';').map(x=>x.trim()).filter(x=>x.startsWith('__Host-bsr-v2-student='));const v=rows.length===1?rows[0].slice('__Host-bsr-v2-student='.length):'';return validToken(v)?v:null;}
-export async function prepareNativeSharedServices({runtime,context,resolveAdmission,providers,policy,storageMode='paged-qa'}={}){
- const {clock}=requireQaRuntime(runtime);
+export async function prepareNativeSharedServices({runtime,context,resolveAdmission,providers,policy,storageMode}={}){
+ const {clock,profile}=requireQaRuntime(runtime);
+ storageMode??=profile.id==='legacy-fixture'?'paged-qa':'time-fenced-qa';
  required(policy,['selectApprovedConsent','resolvePeriod','resolveAdmin','initializeAcademic','resolveRecoverySnapshot','resolveDeviceSnapshot','resolveAdminSnapshot','resolveCentreAdminSnapshot','projectGrant','resolveVerifiedActivityEvidence','selectWaiter','observePayment']);
  if(!['authorization','student-start'].includes(policy.timerPolicy))throw Error('NATIVE_POLICY_REQUIRED:timerPolicy');
  required(providers?.parentCrypto,['sessionDigest']);required(providers?.studentCrypto,['hashPin','verifyPin','sessionDigest','sessionToken','rateDigest']);

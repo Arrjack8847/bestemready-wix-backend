@@ -5,7 +5,6 @@ import {createHmac,randomUUID} from 'crypto';
 import {createWixRestTransport} from './wix-rest-transport.js';
 
 import {requireQaRuntime} from './wix-qa-runtime.js';
-const collection='V2Phase2AuthorityShards';
 const token=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 const normalize=x=>{
  if(typeof x!=='string')throw Error('INVALID_NICKNAME');
@@ -15,7 +14,8 @@ const normalize=x=>{
 };
 
 export function createPhase2NicknameClaims({runtime,resolveRegistration}={}){
- const {shardKey,clock}=requireQaRuntime(runtime);
+ const {shardKey,clock,profile}=requireQaRuntime(runtime);
+ const collection=profile.collection;
  if(typeof resolveRegistration!=='function')throw Error('PHASE2_CLAIM_CONFIGURATION_REQUIRED');
  const key=Buffer.from(shardKey,'hex');
  const digest=(domain,parts)=>createHmac('sha256',key).update(JSON.stringify([domain,...parts])).digest('hex');
@@ -26,7 +26,7 @@ export function createPhase2NicknameClaims({runtime,resolveRegistration}={}){
    let nickname;try{nickname=normalize(context.nickname)}catch{return {status:'denied'}}
    const tenantDigest=digest('global-nickname-v1',[nickname]);
    const ownerDigest=digest('nickname-owner-v1',[context.parentId,context.studentId,context.attemptId]);
-   const recordId='qa-v2-shard-'+tenantDigest;
+   const recordId=profile.prefix+tenantDigest;
    const transport=createWixRestTransport({runtime,recordId,collectionName:collection,tenantDigest});
    const deadline=clock()+5000;
    const initial={schemaVersion:1,tenantDigest,stateVersion:randomUUID(),stateJson:JSON.stringify({kind:'nickname-claim-v1',ownerDigest})};

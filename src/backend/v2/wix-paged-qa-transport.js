@@ -4,7 +4,7 @@
 import {createHash,createHmac,randomUUID,timingSafeEqual} from 'crypto';
 import {requireQaRuntime} from './wix-qa-runtime.js';
 import {createWixRestTransport} from './wix-rest-transport.js';
-const collection='V2Phase2AuthorityShards',logicalCollection='V2ProviderAcceptance',logicalId='qa-v2-phase2-authority-20261203-001';
+const logicalCollection='V2ProviderAcceptance',logicalId='qa-v2-phase2-authority-20261203-001';
 const pageBytes=45000,maxPages=128;
 export const pagedMaxBytes=pageBytes*maxPages;
 const instances=new WeakSet();
@@ -13,11 +13,13 @@ const hash=b=>createHash('sha256').update(b).digest('hex');
 const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const token=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 export function createPagedQaTransport({runtime,providerTimeFence=false}={}){
- const {shardKey,clock}=requireQaRuntime(runtime);
+ const {shardKey,clock,profile}=requireQaRuntime(runtime);
+ const collection=profile.collection;
+ if(profile.id!=='legacy-fixture'&&!providerTimeFence)throw Error('NATIVE_QA_TIME_FENCE_REQUIRED');
  const key=Buffer.from(shardKey,'hex');
  const digest=(kind,value)=>createHmac('sha256',key).update(JSON.stringify(['v2-paged-authority-v1',kind,value])).digest('hex');
  const physical=(kind,value)=>{
-  const tenantDigest=digest(kind,value),recordId='qa-v2-shard-'+tenantDigest;
+  const tenantDigest=digest(kind,value),recordId=profile.prefix+tenantDigest;
   return {collection,recordId,tenantDigest,transport:createWixRestTransport({runtime,recordId,collectionName:collection,tenantDigest})};
  };
  const head=physical(providerTimeFence?'time-fenced-head':'head',logicalId);

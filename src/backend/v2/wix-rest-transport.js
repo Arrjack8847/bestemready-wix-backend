@@ -3,10 +3,10 @@ import {requireQaRuntime} from './wix-qa-runtime.js';
 const SITE='09d613aa-3a95-42ff-9ee3-2aa0c706c447';
 const ROOT='https://www.wixapis.com/wix-data/v2/items';
 export function createWixRestTransport({runtime,recordId,collectionName='V2ProviderAcceptance',tenantDigest}){
- const {apiKey:key,request,clock}=requireQaRuntime(runtime);
+ const {apiKey:key,request,clock,profile}=requireQaRuntime(runtime);
  if(!/^qa-v2-[a-zA-Z0-9_-]{1,100}$/.test(recordId))throw Error('WIX_PREVIEW_CONFIGURATION_REQUIRED');
- const shard=collectionName==='V2Phase2AuthorityShards';
- if(!['V2ProviderAcceptance','V2Phase2AuthorityShards'].includes(collectionName)||shard&&(!/^[a-f0-9]{64}$/.test(tenantDigest)||recordId!=='qa-v2-shard-'+tenantDigest)||!shard&&tenantDigest!==undefined)throw Error('WIX_PREVIEW_CONFIGURATION_REQUIRED');
+ const shard=collectionName===profile.collection;
+ if(!(shard||(profile.id==='legacy-fixture'&&collectionName==='V2ProviderAcceptance'))||shard&&(!/^[a-f0-9]{64}$/.test(tenantDigest)||recordId!==profile.prefix+tenantDigest)||!shard&&tenantDigest!==undefined)throw Error('WIX_PREVIEW_CONFIGURATION_REQUIRED');
  function check(collection,id){if(collection!==collectionName||id!==recordId)throw Error('WIX_SCOPE_DENIED')}
  async function call(url,method,body,deadline,signal){
   const remaining=deadline-clock();

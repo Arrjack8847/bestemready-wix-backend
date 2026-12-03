@@ -6,13 +6,14 @@ import {createWixRestTransport} from './wix-rest-transport.js';
 import {reserveIntegratedEmail} from './preview-email-budget.js';
 import {validPreviewEmail} from './secure-auth-transport.js';
 export function createWixEmailBudget({runtime}={}){
- const {shardKey,clock}=requireQaRuntime(runtime);
- const key=Buffer.from(shardKey,'hex'),collection='V2Phase2AuthorityShards';
+ const {shardKey,clock,profile}=requireQaRuntime(runtime);
+ const collection=profile.collection;
+ const key=Buffer.from(shardKey,'hex');
  const digest=(domain,parts)=>createHmac('sha256',key).update(JSON.stringify([domain,...parts])).digest('hex');
  const sourceCollection='SandboxBillingState';
  function target(c,id){
   if(c!==sourceCollection||!(id==='qa-j1-open-email-budget-v1'||/^qa-j12-email-[a-f0-9]{64}$/.test(id)))throw Error('EMAIL_BUDGET_SCOPE_DENIED');
-  const tenantDigest=digest('v2-email-budget-shard-v1',[id]),recordId='qa-v2-shard-'+tenantDigest;
+  const tenantDigest=digest('v2-email-budget-shard-v1',[id]),recordId=profile.prefix+tenantDigest;
   return {recordId,tenantDigest,transport:createWixRestTransport({runtime,recordId,collectionName:collection,tenantDigest})};
  }
  function encode(t,next){
@@ -31,7 +32,7 @@ export function createWixEmailBudget({runtime}={}){
  };
  const crypto={newVersion:randomUUID,identityDigest:(purpose,email)=>digest('v2-email-recipient-v1',[purpose,email])};
  return Object.freeze({async reserve(email){
-  if(!validPreviewEmail(email))return false;
+  if(profile.id!=='legacy-fixture'||!validPreviewEmail(email))return false;
   try{return await reserveIntegratedEmail({store,crypto,clock:{now:clock},email})===null;}catch{return false;}
  }});
 }
