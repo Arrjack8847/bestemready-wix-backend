@@ -1,3 +1,4 @@
+import {dispatchAdminBookings} from "./admin-bookings.js";
 import {dispatchAdminMemberships} from "./admin-memberships.js";
 import {fetch} from 'wix-fetch';
 import {secrets} from 'wix-secrets-backend.v2';
@@ -23,7 +24,7 @@ export async function adminOverviewPost(req){
   let input;try{input=JSON.parse(raw);}catch{return reply(400,{ok:false,status:'INVALID_INPUT'});}
   const db=createWixStore(env,request),clock={now:()=>Date.now()};
   const args={input,db,clock,resolveStaff,membershipCryptoFor:async()=>createAuthCrypto({...env,PARENT_AUTH_SECRET:await secret('PARENT_AUTH_SECRET')})};
-  const result=input&&typeof input==='object'&&!Array.isArray(input)&&Object.keys(input).length===0?await readAdminOverview({db,clock,resolveStaff}):['memberships','membership-detail'].includes(input?.action)?await dispatchAdminMemberships(args):await dispatchAdminStudents(args);
+  const result=input&&typeof input==='object'&&!Array.isArray(input)&&Object.keys(input).length===0?await readAdminOverview({db,clock,resolveStaff}):['memberships','membership-detail'].includes(input?.action)?await dispatchAdminMemberships(args):input?.action==='bookings'?await dispatchAdminBookings(args):await dispatchAdminStudents(args);
   return reply(result.ok?200:result.status==='ADMIN_ACCESS_REQUIRED'?403:result.status==='INVALID_INPUT'?400:409,result);
  }catch{return reply(503,{ok:false,status:'ADMIN_OVERVIEW_UNAVAILABLE'});}
 }
