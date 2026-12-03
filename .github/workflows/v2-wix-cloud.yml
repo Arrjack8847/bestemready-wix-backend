@@ -11,7 +11,7 @@ on:
       - '.github/workflows/v2-wix-cloud.yml'
   workflow_dispatch:
 env:
-  WIX_PHASE2_PUBLISHING_PAUSED: '1'
+  WIX_PHASE2_PUBLISHING_PAUSED: '0'
 permissions:
   contents: read
 concurrency:
@@ -58,7 +58,7 @@ jobs:
           npm run wix -- login --api-key "$key"
           unset key
           npm run wix -- whoami
-          npm run wix -- sync-types
+          echo 'Standalone sync-types previously returned 403; testing the documented CI preview command independently.'
           npm run wix -- preview --help
           npm run wix -- publish --help
       - name: Check branch head and reserve unique preview attempt
