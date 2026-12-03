@@ -1,0 +1,38 @@
+name: I3.5 published Wix CMS read probes
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/i35-wix-cms-read.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cms-read:
+    if: github.repository == 'Arrjack8847/bestemready-wix-backend' && github.ref == 'refs/heads/main' && vars.WIX_PHASE2_RM0_RUNNERS == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Check published student and parent session reads with synthetic nonexistent tokens
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {randomBytes} from 'node:crypto';
+          const url='https://designerbestemread.wixstudio.com/my-site-1/_functions/bsrStudentAuth?rc=test-site';
+          const checks=[['nickname-status',200,'NOT_VERIFIED'],['parent-checkout-status',401,'NOT_AUTHORIZED']];
+          let failed=0;
+          for(const [action,status,expected] of checks){
+            try{
+              const r=await fetch(url,{method:'POST',headers:{Origin:'http://localhost:8000','Content-Type':'application/json',Authorization:'Bearer '+randomBytes(32).toString('base64url')},body:JSON.stringify({action}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});
+              const j=await r.json();
+              console.log(action+': HTTP '+r.status+', '+(typeof j.status==='string'&&/^[A-Z_]+$/.test(j.status)?j.status:'UNEXPECTED_STATUS'));
+              assert.equal(r.status,status);assert.equal(j.status,expected);
+              assert.equal(j.ok,status===200);
+              assert.deepEqual(Object.keys(j).sort(),['ok','status']);
+            }catch{failed++;console.error(action+': read probe not confirmed');}
+          }
+          assert.equal(failed,0,'Published CMS session read checks failed');
+          NODE
