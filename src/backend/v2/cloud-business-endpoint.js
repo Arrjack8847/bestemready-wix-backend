@@ -9,8 +9,8 @@ export async function nativeBusiness(request){
  try{
   if(!/^application\/json(?:\s*;|$)/i.test(request.headers?.['content-type']??''))return reply(400,{ok:false,code:'INVALID_INPUT'});
   const n=request.headers?.['content-length'];
-  if(n&&(!/^\d+$/.test(n)||Number(n)>2048))return reply(413,{ok:false,code:'INVALID_INPUT'});
-  const raw=await request.body.text();if(Buffer.byteLength(raw)>2048)return reply(413,{ok:false,code:'INVALID_INPUT'});
+  if(n&&(!/^\d+$/.test(n)||Number(n)>18432))return reply(413,{ok:false,code:'INVALID_INPUT'});
+  const raw=await request.body.text();if(Buffer.byteLength(raw,'utf8')>18432)return reply(413,{ok:false,code:'INVALID_INPUT'});
   const r=await admitNativeBusinessRoute({envelope:JSON.parse(raw),revision,getSecretValue});return reply(r.status,r.body);
  }catch{return reply(503,{ok:false,code:'LIVE_AUTHORITY_NOT_ACCEPTED'})}
 }
