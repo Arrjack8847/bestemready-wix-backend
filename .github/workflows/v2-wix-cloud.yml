@@ -12,7 +12,8 @@ on:
   workflow_dispatch:
 env:
   WIX_PHASE2_PUBLISHING_PAUSED: '1'
-  WIX_PHASE2_PREVIEW_ENABLED: '0'
+  # A single preview-only compile attempt; all other pushes retain the paused default.
+  WIX_PHASE2_PREVIEW_ENABLED: ${{ github.event_name == 'push' && github.event.head_commit.message == 'ci(v2): attempt isolated P2.1 Wix cloud compile without publishing' && '1' || '0' }}
 permissions:
   contents: read
 concurrency:
