@@ -27,7 +27,7 @@ test("known CAS conflict retries without a second attempt reservation",async()=>
 test("uncertain commit is not blindly replayed; original session can reconcile",async()=>{const f=await fixture();f.mode("unconfirmed");assert.equal((await f.e.join("012345")).status,"COMMIT_UNCONFIRMED");assert.equal(f.commits(),1);assert.equal((await f.e.join("012345")).status,"CHECKED_IN");assert.equal(f.commits(),1);});
 test("nickname dispatcher recognizes join and refuses malformed or unauthenticated calls",async()=>{const id=createNicknameIdentity({db:{},crypto:{},clock:{now:()=>start},rate:{}});assert.equal((await id.dispatch({action:"nickname-classroom-join",code:"12"})).body.status,"INVALID_INPUT");assert.equal((await id.dispatch({action:"nickname-classroom-join",code:"012345"})).body.status,"STUDENT_AUTH_REQUIRED");});
 
-test("CI-N7 classroom pass authorizes real learning dispatcher, starts once and expires at booking end",async()=>{
+test("LS1 classroom pass automatically starts real learning dispatcher once and expires at booking end",async()=>{
  const f=await fixture();
  const joined=await f.e.join("012345");assert.equal(joined.status,"CHECKED_IN");
  let now=start+1000,row={environment:"private-preview",stateVersion:"schedule-v1",stateJson:JSON.stringify(f.state())},writes=0;
@@ -48,19 +48,15 @@ test("CI-N7 classroom pass authorizes real learning dispatcher, starts once and 
  let actor={childId,accountId,sessionVersion:"session-v1",sessionToken:token};
  const args={db,clock,crypto,resolveStudent:async()=>actor};
  const booking=f.state().bookings[0],input={action:"authorize-learning",bookingId:booking.bookingId,revision:booking.revision};
- assert.equal((await studentLearning({...args,start:true})).status,"LEARNING_NOT_AUTHORIZED");
- assert.equal(writes,0);
  assert.equal((await dispatchAdminLearning({input,db,clock,resolveStaff:async()=>({...staff,permissions:["schedule:read"]})})).status,"ADMIN_ACCESS_REQUIRED");
- assert.equal((await dispatchAdminLearning({input,db,clock,resolveStaff:async()=>staff})).status,"LEARNING_AUTHORIZED");
- assert.equal((await studentLearning(args)).status,"LEARNING_READY");
- assert.equal(JSON.parse(row.stateJson).learning[0].startedAt,null);
- now+=5000;
- const running=await studentLearning({...args,start:true});assert.equal(running.status,"LEARNING_RUNNING");assert.equal(running.endsAt,end);assert.equal(writes,2);
+ const running=await studentLearning(args);assert.equal(running.status,"LEARNING_RUNNING");assert.equal(running.endsAt,end);assert.equal(writes,1);
+ assert.equal(JSON.parse(row.stateJson).learning[0].startedAt,now);
+ assert.equal((await dispatchAdminLearning({input,db,clock,resolveStaff:async()=>staff})).status,"LEARNING_ALREADY_AUTHORIZED");
  now+=1000;
- assert.equal((await studentLearning({...args,start:true})).endsAt,end);assert.equal(writes,2);
+ assert.equal((await studentLearning({...args,start:true})).endsAt,end);assert.equal(writes,1);
  actor={...actor,sessionToken:"b".repeat(43)};assert.equal((await studentLearning(args)).status,"CHECKIN_REQUIRED");
  actor={...actor,sessionToken:token};now=end;
- assert.equal((await studentLearning(args)).ok,false);assert.equal(writes,2);
+ assert.equal((await studentLearning(args)).ok,false);assert.equal(writes,1);
 });
 
 test("CI-N8 replaced shared code cannot record attendance, current code still works",async()=>{
