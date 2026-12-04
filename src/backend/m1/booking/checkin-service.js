@@ -60,7 +60,7 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
   if(!validId(bookingId)||typeof code!=="string"||code.length>32)return fail("REDEEM_INVALID_INPUT");
   try{
    const a=await student(actor);if(!a)return fail("REDEEM_STUDENT_AUTH_REQUIRED");
-   let claim=null;
+   let claim=null,originalCodeId;
    for(let retry=0;retry<8;retry++){
     const snap=await repository.read(),s=structuredClone(snap.state),now=clock(),b=s.bookings.find(x=>x.bookingId===bookingId&&x.childId===a.childId);
     if(!b)return fail("REDEEM_BOOKING_NOT_FOUND");
@@ -71,6 +71,9 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
      const existing=codes(s).find(x=>x.bookingId===b.bookingId&&x.status!=="revoked");
      return fail(!existing?"REDEEM_NO_ACTIVE_CODE":existing.status==="checking"?"REDEEM_CLAIM_IN_PROGRESS":existing.status==="redeemed"?"REDEEM_ALREADY_USED":existing.status==="locked"?"REDEEM_CODE_LOCKED":"REDEEM_BOOKING_REVISION_CHANGED");
     }
+    // A retry after a CAS conflict must not charge an attempt to a replacement code.
+    if(originalCodeId===undefined)originalCodeId=c.id;
+    else if(originalCodeId!==c.id)return fail("REDEEM_CODE_REPLACED_DURING_CLAIM");
     if(now>=c.expiresAt)return fail("REDEEM_CODE_EXPIRED");
     if(c.attempts>=3)return fail("REDEEM_CODE_LOCKED");
     const o=await readOwner(b.childId,b.parentId),e=o&&await paid(s,o,now);
