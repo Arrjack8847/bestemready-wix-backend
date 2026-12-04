@@ -20,7 +20,7 @@ const copy=s=>({...structuredClone(s),n4:structuredClone(s.n4??emptyN4())});
 const show=w=>({id:w.id,day:w.day,startAt:w.startAt,endAt:w.endAt,status:w.status,expiresAt:w.expiresAt});
 const limitConflict=(s,w,now)=>extensionOverlap(s,w,w.childId)||s.bookings.some(b=>occupying(b)&&b.childId===w.childId&&overlaps(b,w))?"OVERLAPPING_BOOKING":s.bookings.filter(b=>b.childId===w.childId&&["booked","held-unpaid"].includes(b.bookingStatus)&&b.startAt>now).length>=POLICY.maxUpcoming?"UPCOMING_LIMIT":null;
 async function owner({db,studentId,parentId,accountId}){
- const c=await db.get("Children",studentId),a=await db.get("M1StudentAccounts",accountId);
+ const [c,a]=await Promise.all([db.get("Children",studentId),db.get("M1StudentAccounts",accountId)]);
  return c?.childId===studentId&&c.accountStatus==="preview-test"&&ref(c.parentId)===parentId&&a?.studentId===studentId&&a.accountStatus==="preview-test";
 }
 async function eligibility({db,crypto,clock},s,w,accountId){
@@ -30,7 +30,7 @@ async function eligibility({db,crypto,clock},s,w,accountId){
 }
 // Resolve other queued students from the authoritative initial grant and family records, never caller data.
 async function candidateAccount({db,crypto,clock},w){
- const p=await db.get("Parents",w.parentId),c=await db.get("PrivacyConsents",w.parentId+"-consent");
+ const [p,c]=await Promise.all([db.get("Parents",w.parentId),db.get("PrivacyConsents",w.parentId+"-consent")]);
  if(p?.parentId!==w.parentId||p.accountStatus!=="preview-test"||p.emailVerified!==true||p.email!==w.parentId+"@example.invalid"||ref(c?.parentId)!==w.parentId||c.noticeVersion!=="preview-fictional-v1")return null;
  const consent=Date.parse(typeof c.acceptedAt==="string"?c.acceptedAt:c.acceptedAt?.$date);
  if(!Number.isFinite(consent)||consent>clock.now())return null;
