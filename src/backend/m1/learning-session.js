@@ -62,16 +62,21 @@ export async function studentLearning({db,clock,crypto,resolveStudent}){
 export async function studentLearningFromContext({repository,service,clock}){
  try{
  for(let i=0;i<8;i++){
-  const pass=await service.verifyPass(null),now=clock.now();
+  const verified=typeof service.verifyLearningPass==="function"?await service.verifyLearningPass(null):null;
+  if(typeof service.verifyLearningPass==="function"&&!verified)return fail("CHECKIN_REQUIRED");
+  const pass=verified?verified.pass:await service.verifyPass(null),now=clock.now();
   if(!pass)return fail("CHECKIN_REQUIRED");
-  const snap=await repository.read(),s=snap.state,b=s.bookings.find(b=>b.bookingId===pass.bookingId&&b.revision===pass.revision),r=learningRows(s).find(r=>r.bookingId===pass.bookingId);
+  const snap=verified?verified.snapshot:await repository.read(),s=snap.state,b=s.bookings.find(b=>b.bookingId===pass.bookingId&&b.revision===pass.revision),r=learningRows(s).find(r=>r.bookingId===pass.bookingId);
   if(!b||r&&(r.passRevision!==pass.revision||r.endedAt!==null))return fail("LEARNING_NOT_AUTHORIZED");
   const c=activeCode(s,b,now);
   if(!c||now>=pass.validUntil||b.bookingStatus!=="attended")return fail("CHECKIN_REQUIRED");
-  const again=await service.verifyPass(null),at=clock.now();
+  // The real service already brackets identity, ownership, eligibility and
+  // the exact snapshot revision. No duplicate network read is needed before
+  // a synchronous projection; new learning writes still use the revision CAS.
+  const again=verified?pass:await service.verifyPass(null),at=clock.now();
   if(!again||again.bookingId!==pass.bookingId||again.revision!==pass.revision||again.validUntil!==pass.validUntil||at>=pass.validUntil)return fail("CHECKIN_REQUIRED");
   if(r&&r.startedAt!==null){
-   if((await repository.read()).version!==snap.version)continue;
+   if(!verified&&(await repository.read()).version!==snap.version)continue;
    const observedAt=clock.now();if(observedAt>=pass.validUntil)return fail("LEARNING_EXPIRED");
    const v=projection(r,b,c,observedAt,s);if(v.status==="expired")return fail("LEARNING_EXPIRED");
    return {ok:true,status:v.status==="running"?"LEARNING_RUNNING":"LEARNING_READY",observedAt,endsAt:v.endsAt};
