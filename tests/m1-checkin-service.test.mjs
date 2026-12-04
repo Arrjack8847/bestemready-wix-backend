@@ -7,7 +7,7 @@ const booking={bookingId:"booking-fixture-0001",revision:"revision-fixture-001",
 function fixture(){
  let now=start+60000,version=0,state={bookings:[structuredClone(booking)]},seq=0,eligible=true;const issued=["012345","654321","246813"];let codeIndex=0;
  const repo={read:async()=>({state:structuredClone(state),version:String(version)}),compareAndSet:async(expected,next)=>{if(expected!==String(version))return {status:"conflict"};validateCheckins(next);state=structuredClone(next);version++;return {status:"committed"};}};
- const service=createCombinedCheckin({repository:repo,resolveStaff:async actor=>actor==="staff"?{staffId:"fixture-staff-0001",version:"v1",permissions:["schedule:attendance"]}:null,resolveStudent:async actor=>actor==="student"||actor==="other-session"?{childId,sessionToken:(actor==="student"?"a":"b").repeat(43)}:null,readOwner:async(c,p)=>c===childId&&p===parentId?{childId,parentId,stateVersion:"v1"}:null,readEligibility:async()=>({membership:eligible?"active":"inactive",deposit:"clear",validUntil:end+86400000}),secret:"ab".repeat(32),clock:()=>now,newId:()=>"fixture-id-"+String(++seq).padStart(12,"0"),newCode:()=>issued[codeIndex++]});
+ const service=createCombinedCheckin({repository:repo,resolveStaff:async actor=>actor==="staff"?{staffId:"fixture-staff-0001",version:"v1",permissions:["schedule:attendance"]}:null,resolveStudent:async actor=>actor==="student"||actor==="other-session"||actor==="other-child"?{childId:actor==="other-child"?"qa-j2-"+"c".repeat(64):childId,sessionToken:(actor==="student"?"a":actor==="other-session"?"b":"c").repeat(43)}:null,readOwner:async(c,p)=>c===childId&&p===parentId?{childId,parentId,stateVersion:"v1"}:null,readEligibility:async()=>({membership:eligible?"active":"inactive",deposit:"clear",validUntil:end+86400000}),secret:"ab".repeat(32),clock:()=>now,newId:()=>"fixture-id-"+String(++seq).padStart(12,"0"),newCode:()=>issued[codeIndex++]});
  return {service,repo,setNow:n=>now=n,setPaid:v=>eligible=v};
 }
 test("three wrong attempts lock code, reissue grants exact-hour session only once",async()=>{
@@ -55,3 +55,26 @@ test("exact exclusive expiry, before-hour refusal and stale booking revision ref
 });
 
 test("LA1 six-digit code expires after five minutes",async()=>{const x=fixture(),i={bookingId:booking.bookingId,revision:booking.revision,childId};const result=await x.service.issue("staff",i);assert.match(result.code,/^\d{6}$/);assert.equal(result.expiresAt,start+60000+300000);x.setNow(result.expiresAt);assert.equal((await x.service.redeem("student",{bookingId:i.bookingId,code:result.code})).ok,false);});
+
+test("LA3 another student cannot spend a code or change attendance",async()=>{
+ const x=fixture(),i={bookingId:booking.bookingId,revision:booking.revision,childId};
+ const result=await x.service.issue("staff",i);assert.equal(result.ok,true);
+ assert.equal((await x.service.redeem("other-child",{bookingId:i.bookingId,code:result.code})).ok,false);
+ let s=(await x.repo.read()).state;assert.equal(s.checkins[0].attempts,0);assert.equal(s.bookings[0].bookingStatus,"booked");assert.equal(s.n5,undefined);
+ assert.equal((await x.service.redeem("student",{bookingId:i.bookingId,code:result.code})).ok,true);
+ s=(await x.repo.read()).state;assert.equal(s.bookings[0].bookingStatus,"attended");assert.equal(s.n5.length,1);assert.equal(s.n5[0].kind,"verified-check-in");assert.equal(s.n5[0].childId,childId);assert.equal(s.n5[0].revision,s.bookings[0].revision);
+});
+test("LA3 membership loss after the attempt claim prevents attendance",async()=>{
+ const x=fixture(),i={bookingId:booking.bookingId,revision:booking.revision,childId},r=await x.service.issue("staff",i);
+ const save=x.repo.compareAndSet;x.repo.compareAndSet=async(v,s)=>{const result=await save(v,s);if(s.checkins[0].status==="checking")x.setPaid(false);return result;};
+ assert.equal((await x.service.redeem("student",{bookingId:i.bookingId,code:r.code})).ok,false);
+ const state=(await x.repo.read()).state;assert.equal(state.bookings[0].bookingStatus,"booked");assert.equal(state.n5,undefined);assert.equal(await x.service.verifyPass("student"),null);
+});
+test("LA3 uncertain final write recovers via verified pass without duplicate attendance",async()=>{
+ const x=fixture(),i={bookingId:booking.bookingId,revision:booking.revision,childId},r=await x.service.issue("staff",i);
+ const save=x.repo.compareAndSet;x.repo.compareAndSet=async(v,s)=>{const result=await save(v,s);return result.status==="committed"&&s.checkins[0].status==="redeemed"?{status:"unconfirmed"}:result;};
+ assert.equal((await x.service.redeem("student",{bookingId:i.bookingId,code:r.code})).ok,false);
+ assert.equal((await x.service.verifyPass("student")).bookingId,i.bookingId);
+ assert.equal((await x.service.redeem("student",{bookingId:i.bookingId,code:r.code})).ok,false);
+ const state=(await x.repo.read()).state;assert.equal(state.n5.length,1);assert.equal(state.bookings[0].bookingStatus,"attended");
+});

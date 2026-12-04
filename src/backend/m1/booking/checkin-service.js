@@ -68,7 +68,10 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
     if(!c||!inHour(b,now)||now>=c.expiresAt)return fail();
     const fresh=await student(actor),o=await readOwner(b.childId,b.parentId),e=o&&await paid(s,o,now);
     if(fresh?.childId!==a.childId||fresh.sessionDigest!==a.sessionDigest||!sameOwner(o,claim.owner)||!e)return fail();
-    const at=clock();if(!inHour(b,at)||at>=c.expiresAt||at>=e.validUntil)return fail();
+    const latestOwner=await readOwner(b.childId,b.parentId),latestStudent=await student(actor);
+    if(!sameOwner(o,latestOwner)||latestStudent?.childId!==a.childId||latestStudent.sessionDigest!==a.sessionDigest)return fail();
+    const latestEligibility=await paid(s,latestOwner,clock()),at=clock();
+    if(!latestEligibility||latestEligibility.validUntil!==e.validUntil||!inHour(b,at)||at>=c.expiresAt||at>=latestEligibility.validUntil)return fail();
     const correct=/^\d{6}$/.test(code)&&matches(codeDigest(c.day,code),c.digest);
     let next={...c,claimId:null,status:c.attempts===3?"locked":"issued"};
     if(correct){
@@ -88,7 +91,7 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
   try{
    const a=await student(actor);if(!a)return null;
    const snap=await repository.read(),s=snap.state,now=clock(),b=s.bookings.find(x=>x.childId===a.childId&&x.bookingStatus==="attended"&&(inHour(x,now)||extensionFor(s,x)?.endsAt>now&&now>=x.startAt&&x.day===businessDay(now)));
-   if(!b)return null;
+   if(!b||!staffAudit(s).some(x=>x.bookingId===b.bookingId&&x.childId===a.childId&&["manual-attendance","verified-check-in"].includes(x.kind)))return null;
    const c=codes(s).find(x=>x.bookingId===b.bookingId&&x.status==="redeemed"&&x.grantRevision===b.revision&&matches(x.sessionDigest,a.sessionDigest));
    const until=extendedEnd(s,b,c);if(!c||now>=until)return null;
    const o=await readOwner(b.childId,b.parentId),e=o&&await paid(s,o,now);
