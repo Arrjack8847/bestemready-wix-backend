@@ -70,7 +70,7 @@ test("CI-N8 replaced shared code cannot record attendance, current code still wo
 });
 test("CI-N8 closed or expired classroom never records new attendance",async()=>{
  const f=await fixture();f.close();assert.equal((await f.e.join("012345")).status,"CLASSROOM_NOT_OPEN");assert.equal(f.commits(),0);
- const g=await fixture();g.at(end);assert.equal((await g.e.join("012345")).status,"CLASSROOM_BOOKING_REQUIRED");assert.equal(g.commits(),0);
+ const g=await fixture();g.at(end);assert.equal((await g.e.join("012345")).status,"CLASSROOM_NOT_OPEN");assert.equal(g.commits(),0);
 });
 
 test("SC2 walk-in without reservation checks in at 10:03 in one commit and retains session end",async()=>{
