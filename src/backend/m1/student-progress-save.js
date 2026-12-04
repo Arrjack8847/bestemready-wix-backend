@@ -11,7 +11,7 @@ const validActor=a=>a?.role==="student"&&a.environment==="private-preview"&&/^qa
 export function validateEvent(course,e){
  if(course!=="robot"||!e||typeof e.projectId!=="string")return false;
  if(e.kind==="quiz")return exact(e,["kind","projectId","attemptId","score"])&&learning.has(e.projectId)&&uuid(e.attemptId)&&Number.isInteger(e.score)&&e.score>=0&&e.score<=5;
- if(!exact(e,["kind","projectId","mode"])||!["visit","finish"].includes(e.kind))return false;
+ if(!["visit","finish"].includes(e.kind)||!(exact(e,["kind","projectId","mode"])||e.kind==="visit"&&exact(e,["kind","projectId","mode","position"])&&Number.isSafeInteger(e.position)&&e.position>=1&&e.position<=10000))return false;
  return e.mode==="learning"?learning.has(e.projectId):e.mode==="building"?building.has(e.projectId)||reference.has(e.projectId):false;
 }
 export async function saveLearningActivity({db,resolveStudent,course,event,clock=Date.now,newVersion=()=>randomBytes(16).toString("hex")}){
@@ -38,8 +38,8 @@ export async function saveLearningActivity({db,resolveStudent,course,event,clock
     if(event.mode==="learning"&&!lessons.has(event.projectId)){lessons.add(event.projectId);times["learning:"+event.projectId]=now;}
     if(event.mode==="building"&&building.has(event.projectId)&&!projects.has(event.projectId)){projects.add(event.projectId);times["building:"+event.projectId]=now;}
    }
-   readResumeActivity(row);
-   const resumeActivity=event.kind==="quiz"?null:{projectId:event.projectId,mode:event.mode,kind:event.kind};
+   const previous=readResumeActivity(row);
+   const resumeActivity=event.kind==="quiz"?null:{projectId:event.projectId,mode:event.mode,kind:event.kind,...(event.kind==="visit"&&event.position!==undefined?{position:event.position}:event.kind==="visit"&&previous?.kind==="visit"&&previous.projectId===event.projectId&&previous.mode===event.mode&&previous.position!==undefined?{position:previous.position}:{})};
    const next={studentId,course,schemaVersion:1,stateVersion:newVersion(),completedLessonIds:[...lessons],currentLessonId:event.projectId,completedProjectIds:[...projects],quizResults:quizzes,completionTimes:times,...(resumeActivity?{resumeActivity}:{}),completionPercent:Math.round(100*([...lessons].filter(x=>learning.has(x)).length+[...projects].filter(x=>building.has(x)).length)/(learning.size+building.size)),lastActivityAt:Math.max(row.lastActivityAt??0,now)};
    if(!await recheck())return fail("STUDENT_AUTH_REQUIRED");
    const won=await db.replaceIfVersion(PROGRESS_COLLECTION,id,row.stateVersion,next);

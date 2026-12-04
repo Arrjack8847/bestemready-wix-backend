@@ -24,3 +24,5 @@ test("quiz outcomes are explicitly unverified and replay does not duplicate",asy
  assert.equal(record(A).quizResults.length,1);assert.equal(record(A).quizResults[0].verification,"client-reported");
  assert.equal((await call(A,{...e,score:5})).status,"INVALID_INPUT");
 });
+
+test("LA8 position checkpoint resumes without awarding completion and cannot change another account",async()=>{const id="qa-j2-"+"d".repeat(64),projectId=catalog.learning[0],e={kind:"visit",mode:"learning",projectId,position:7};assert.equal((await call(id,e)).ok,true);assert.deepEqual(record(id).resumeActivity,{projectId,mode:"learning",kind:"visit",position:7});assert.equal(record(id).completedLessonIds.length,0);assert.equal((await call(id,{kind:"visit",mode:"learning",projectId})).ok,true);assert.equal(record(id).resumeActivity.position,7);assert.equal((await call(id,{...e,position:0})).status,"INVALID_INPUT");assert.equal((await call(id,{...e,kind:"finish"})).status,"INVALID_INPUT");assert.equal((await call(id,{kind:"finish",mode:"learning",projectId})).ok,true);assert.equal(record(id).resumeActivity.position,undefined);assert.deepEqual(record(id).completedLessonIds,[projectId]);});
