@@ -8,3 +8,19 @@ test("read-only and missing staff are denied; unknown fields and malformed write
 test("outside opening hours has no current slot",async()=>{const r=await dispatchAdminClassroom({...args,clock:{now:()=>Date.parse("2026-12-05T12:30:00+08:00")}});assert.equal(r.status,"ADMIN_CLASSROOM");assert.equal(r.slot,null);});
 
 test("one-off QA noon slot is visible only on the selected date",async()=>{const r=await dispatchAdminClassroom({...args,clock:{now:()=>Date.parse("2026-12-04T12:30:00+08:00")}});assert.equal(r.status,"ADMIN_CLASSROOM");assert.equal(r.slot.startAt,Date.parse("2026-12-04T12:00:00+08:00"));assert.equal(r.slot.endAt,Date.parse("2026-12-04T13:00:00+08:00"));});
+
+test("SC4 shows capacity and released reservation without counting it as occupied",async()=>{
+ const startAt=now-1800000,endAt=startAt+3600000,day="2026-12-04",parentId="qa-j2-"+"b".repeat(64);
+ const booked={bookingId:"booking-123456789",childId:"qa-j2-"+"a".repeat(64),parentId,activity:"robotics",day,startAt,endAt,bookingStatus:"booked",revision:"revision-123456789",createdAt:startAt-1000,updatedAt:startAt-1000};
+ const released={...booked,bookingId:"booking-released-1",childId:"qa-j2-"+"c".repeat(64),bookingStatus:"cancelled",revision:"revision-released-1",updatedAt:startAt+1200000};
+ const session={id:"classroom-session-1",day,startAt,endAt,openedAt:startAt+1000,closedAt:null,staffId:actor.staffId};
+ const state={scope:"combined-scheduling-preview-v1",commands:[],bookings:[booked,released],classroomSessions:[session],n5:[{key:"d".repeat(64),fingerprint:"e".repeat(64),bookingId:released.bookingId,childId:released.childId,actorId:actor.staffId,kind:"reservation-released",at:released.updatedAt,revision:released.revision,reason:"Unclaimed reservation released for walk-in after grace period"}]};
+ const db={get:async(c,id)=>c==="NizarSchedulingPreview"?{environment:"private-preview",stateVersion:"schedule-v1",stateJson:JSON.stringify(state)}:c==="Children"?{childId:id,name:"QA student"}:null};
+ const r=await dispatchAdminClassroom({...args,db});assert.equal(r.status,"ADMIN_CLASSROOM");
+ assert.deepEqual(r.capacity,{limit:5,occupied:1,available:4,reserved:1,present:0,released:1,graceEndsAt:startAt+901000});
+ assert.equal(r.items.find(x=>x.bookingId===released.bookingId).status,"reservation-released");
+});
+test("SC4 empty slot returns verified capacity and no-slot response has null capacity",async()=>{
+ const r=await dispatchAdminClassroom(args);assert.deepEqual(r.capacity,{limit:5,occupied:0,available:5,reserved:0,present:0,released:0,graceEndsAt:null});
+ const g=await dispatchAdminClassroom({...args,clock:{now:()=>Date.parse("2026-12-05T12:30:00+08:00")}});assert.equal(g.capacity,null);
+});
