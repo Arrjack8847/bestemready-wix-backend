@@ -377,3 +377,41 @@ test("REG2.3 does not adopt an existing legacy checkout or dispatch a second pro
  await dispatchParentCheckout({...f,input,providerFor});
  const r=await dispatchParentCheckout({...f,input:combinedRegInput,providerFor});assert.equal(r.body.status,"LEGACY_CHECKOUT_REQUIRES_RECOVERY");assert.equal(calls,1);
 });
+
+test("REG2.5 expired unpaid combined checkout can be replaced once with unchanged registration binding",async()=>{
+ const f=setup();let refs=[],expired=false;
+ const providerFor=async()=>async ref=>{refs.push(ref);return {providerId:"test-"+refs.length,checkoutUrl:url};};
+ const lookupFor=async()=>async id=>evidence(refs[Number(id.slice(5))-1],{id,status:expired?"expired":"pending",payments:[]});
+ const call=(input,extra={})=>dispatchParentCheckout({...f,input,providerFor,lookupFor,...extra});
+ assert.equal((await call(combinedRegInput)).body.status,"PAYMENT_PENDING");
+ const draftKey=[...f.rows.keys()].find(k=>k.startsWith("SandboxBillingState/reg2-")),draft=structuredClone(f.rows.get(draftKey));
+ expired=true;assert.equal((await call(verification)).body.status,"CHECKOUT_AVAILABLE");
+ assert.equal((await call({...combinedRegInput,birthDate:"2015-04-13"})).body.status,"REGISTRATION_DETAILS_CONFLICT");
+ assert.equal(refs.length,1);
+ const outcomes=await Promise.all([call(combinedRegInput),call(combinedRegInput)]);
+ assert.ok(outcomes.some(x=>x.body.status==="PAYMENT_PENDING"));assert.equal(refs.length,2);assert.notEqual(refs[0],refs[1]);
+ assert.deepEqual(f.rows.get(draftKey),draft);
+ const closed=[...f.rows].filter(([k])=>k.startsWith("SandboxBillingState/p5-closed-"));assert.equal(closed.length,1);
+ const archived=JSON.parse(closed[0][1].stateJson).original;
+ const active=JSON.parse([...f.rows].find(([k,v])=>k.startsWith("SandboxBillingState/p5-")&&JSON.parse(v.stateJson).scope==="m1-p5-parent-enrollment-v1")[1].stateJson);
+ assert.equal(active.registrationDigest,archived.registrationDigest);
+});
+test("REG2.5 resume identifies legacy payment even if an orphan draft exists",async()=>{
+ const f=setup(),{dispatchPendingRegistration}=await import("../src/backend/m1/pending-registration.js");
+ const call=input=>dispatchPendingRegistration({...f,input});
+ const providerFor=async()=>async()=>({providerId:"test-1",checkoutUrl:url});
+ await dispatchParentCheckout({...f,input,providerFor});
+ assert.equal((await dispatchParentCheckout({...f,input:combinedRegInput,providerFor})).body.status,"LEGACY_CHECKOUT_REQUIRES_RECOVERY");
+ assert.equal([...f.rows.keys()].some(k=>k.startsWith("SandboxBillingState/reg2-")),false);
+ await call({...combinedRegInput,action:"parent-registration-save"});
+ assert.deepEqual((await call({action:"parent-registration-resume"})).body,{ok:true,status:"REGISTRATION_RESUME",mode:"legacy",registration:null});
+});
+test("REG2.5 resume restores combined draft and refuses inconsistent binding",async()=>{
+ const f=setup(),{dispatchPendingRegistration}=await import("../src/backend/m1/pending-registration.js");
+ const providerFor=async()=>async()=>({providerId:"test-1",checkoutUrl:url});
+ await dispatchParentCheckout({...f,input:combinedRegInput,providerFor});
+ const input={action:"parent-registration-resume"};
+ const r=await dispatchPendingRegistration({...f,input});assert.equal(r.body.mode,"combined");assert.equal(r.body.registration.birthDate,combinedRegInput.birthDate);
+ const key=[...f.rows.keys()].find(k=>k.startsWith("SandboxBillingState/reg2-"));f.rows.delete(key);
+ assert.equal((await dispatchPendingRegistration({...f,input})).body.status,"REGISTRATION_RECONCILIATION_REQUIRED");
+});

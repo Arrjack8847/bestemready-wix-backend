@@ -104,6 +104,15 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
   if(combined&&!exact(input,["action","name","birthDate","guardianConsent","noticeVersion","termsVersion"]))return reply(400,"INVALID_INPUT");
   let registration=null;
   if(combined){
+   // Do not create a draft for a previously paid or unresolved legacy checkout.
+   const pre=await createPreviewSessionAccess({store:db,crypto,clock,accountType:"parent-test"}).resolveIdentity(token);
+   if(!pre)return reply(401,"NOT_AUTHORIZED");
+   const owner="qa-j2-"+pre.accountId,existing=await db.get(C,"p5-"+crypto.identityDigest(scope,owner));
+   if(existing){
+    const v=JSON.parse(existing.stateJson);
+    if(existing.environment!=="sandbox-qa"||v.scope!==scope||v.parentId!==owner)return reply(409,"REGISTRATION_RECONCILIATION_REQUIRED");
+    if(!v.registrationDigest&&(v.status==="verified"||!v.terminalProof))return reply(409,"LEGACY_CHECKOUT_REQUIRES_RECOVERY");
+   }
    const saved=await dispatchPendingRegistration({input:{...input,action:"parent-registration-save"},token,db,crypto,clock});
    if(!saved.body.ok)return saved;
    registration=saved.body.registration;

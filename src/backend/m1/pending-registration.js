@@ -8,7 +8,7 @@ const exact=(v,keys)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).
 const reply=(http,status,extra={})=>({http,body:{ok:http===200,status,...extra}});
 const ref=x=>typeof x==="string"?x:x?._id??x?.id;
 export async function dispatchPendingRegistration({input,token="",db,crypto,clock}){
- const save=input?.action==="parent-registration-save",read=input?.action==="parent-registration-status";
+ const save=input?.action==="parent-registration-save",resume=input?.action==="parent-registration-resume",read=input?.action==="parent-registration-status"||resume;
  if(!save&&!read)return reply(400,"INVALID_INPUT");
  if(!exact(input,save?["action","name","birthDate","guardianConsent","noticeVersion","termsVersion"]:["action"]))return reply(400,"INVALID_INPUT");
  const {action,...fields}=input;
@@ -38,6 +38,32 @@ export async function dispatchPendingRegistration({input,token="",db,crypto,cloc
   }
   const load=async()=>decode(await db.get(C,key));
   const view=value=>({name:value.registration.name,birthDate:value.registration.birthDate,guardianConsent:true,amountMinor:36000,currency:"MYR",membership:"robotics-monthly"});
+  if(resume){
+   // Determine mode from the authoritative checkout, not merely draft existence.
+   // This also handles orphan drafts from earlier rejected legacy checkout attempts.
+   const paymentRow=await db.get(C,"p5-"+crypto.identityDigest("m1-p5-parent-enrollment-v1",parentId));
+   const draft=await load();
+   if(!await sameSession())return reply(401,"NOT_AUTHORIZED");
+   if(!await authorized()){
+    if(paymentRow||draft)return reply(403,"CONSENT_REQUIRED");
+    return reply(200,"REGISTRATION_RESUME",{mode:"new",registration:null});
+   }
+   let mode=draft?"combined":"new";
+   if(paymentRow){
+    const payment=JSON.parse(paymentRow.stateJson);
+    if(paymentRow.environment!=="sandbox-qa"||typeof paymentRow.stateVersion!=="string"||payment.scope!=="m1-p5-parent-enrollment-v1"||payment.parentId!==parentId||payment.amountMinor!==36000||payment.currency!=="MYR"||!/^p5-[a-f0-9]{32}$/.test(payment.reference)||!["reserved","bound","verified"].includes(payment.status))return reply(409,"REGISTRATION_RECONCILIATION_REQUIRED");
+    if(payment.registrationDigest!==undefined){
+     const v=draft&&view(draft);
+     if(!v||crypto.identityDigest("m1-reg2-checkout-binding-"+parentId,JSON.stringify([v.name,v.birthDate,v.guardianConsent,v.amountMinor,v.currency,v.membership]))!==payment.registrationDigest)return reply(409,"REGISTRATION_RECONCILIATION_REQUIRED");
+     mode="combined";
+    }else{
+     // Only a separately reverified unpaid terminal checkout may be replaced.
+     mode="legacy";
+    }
+   }
+   if(!await authorized())return reply(401,"NOT_AUTHORIZED");
+   return reply(200,"REGISTRATION_RESUME",{mode,registration:mode==="combined"&&draft?view(draft):null});
+  }
   if(read){
    if(!await authorized())return reply(403,"CONSENT_REQUIRED");
    const value=await load();

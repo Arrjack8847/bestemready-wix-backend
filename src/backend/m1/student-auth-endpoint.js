@@ -60,7 +60,7 @@ export async function studentAuthPost(req){
    const result=await dispatchParentConsent({input,token:authorization.slice(7),db,crypto,clock});
    return reply(origin,result.http,result.body);
   }
-  if(['parent-registration-save','parent-registration-status'].includes(input?.action)){
+  if(['parent-registration-save','parent-registration-status','parent-registration-resume'].includes(input?.action)){
    if(req.query?.rc!=='test-site'||proofToken)return bad(403,'SIGN_IN_REFUSED');
    const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',WIX_DEV_DATA_API_KEY:await secret('DEV_DATA_API_KEY'),PARENT_AUTH_SECRET:await secret('PARENT_AUTH_SECRET')};
    const db=createWixStore(env,request),crypto=createAuthCrypto(env),clock={now:()=>Date.now()};
