@@ -512,3 +512,22 @@ test("REG2.7 email transport failure does not revoke payment or block automatic 
  assert.equal((await call({action:"parent-student-recover"})).body.status,"STUDENT_DETAILS_RECOVERED");
  assert.equal(attempts,1);assert.equal(JSON.parse(f.rows.get("SandboxBillingState/receipt-email-"+ref).stateJson).status,"reserved");
 });
+
+test("REG2.9 combined enrollment activates one sandbox membership and recovers an uncertain grant response",async()=>{
+ const f=setup();let reference,posts=0;
+ const providerFor=async()=>async x=>{reference=x;posts++;return {providerId:"test-1",checkoutUrl:url};};
+ const lookupFor=async()=>async()=>evidence(reference);
+ const studentCryptoFor=async()=>createStudentAuthCrypto({VERCEL_ENV:"preview",STUDENT_AUTH_SECRET:"0123456789abcdef".repeat(4)});
+ const call=input=>dispatchParentCheckout({...f,input,providerFor,lookupFor,studentCryptoFor});
+ await call(combinedRegInput);await call(verification);
+ const child=await call({action:"parent-student-recover"});assert.equal(child.body.status,"STUDENT_DETAILS_RECOVERED");
+ const memberships=()=>[...f.rows].filter(([k])=>k.startsWith("SandboxBillingState/membership-m1-"));
+ assert.equal(memberships().length,0);
+ const insert=f.db.insert.bind(f.db);
+ f.db.insert=async(c,id,row)=>{const won=await insert(c,id,row);if(won&&id.startsWith("membership-m1-"))throw Error("fixture lost response");return won;};
+ const cmd={action:"parent-student-enroll",nickname:"CombinedStudent",pin:"394827",confirmPin:"394827"};
+ const first=await call(cmd);assert.equal(first.body.status,"STUDENT_ENROLLED");assert.equal(first.body.student.id,child.body.student.id);
+ assert.equal(memberships().length,1);
+ const grant=JSON.parse(memberships()[0][1].stateJson);assert.equal(grant.environment,"sandbox");assert.equal(grant.studentId,child.body.student.id);assert.equal(grant.status,"active");assert.equal(grant.expiresAt,initialMembershipEnd(grant.activatedAt));
+ assert.deepEqual((await call(cmd)).body,first.body);assert.equal(memberships().length,1);assert.deepEqual(JSON.parse(memberships()[0][1].stateJson),grant);assert.equal(posts,1);
+});

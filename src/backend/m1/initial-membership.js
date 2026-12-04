@@ -41,7 +41,8 @@ export async function activateInitialMembership({db,crypto,clock,authority,payme
  if(!saved){
   if(await authority()!==parentId)return fail(401,"NOT_AUTHORIZED");
   const activatedAt=clock.now(),record={...identity,status:"active",activatedAt,expiresAt:initialMembershipEnd(activatedAt)};
-  await db.insert(C,key,{environment:"sandbox-qa",stateVersion:crypto.newVersion(),stateJson:JSON.stringify(record)});
+  // A committed grant may have lost its response; reconcile the same key before reporting failure.
+  try{await db.insert(C,key,{environment:"sandbox-qa",stateVersion:crypto.newVersion(),stateJson:JSON.stringify(record)});}catch{}
   saved=await db.get(C,key);
  }
  const record=decode(saved);
