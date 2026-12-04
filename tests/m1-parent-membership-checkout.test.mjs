@@ -360,7 +360,7 @@ test("REG2.3 saves draft and binds exact checkout before sandbox provider dispat
  assert.equal((await call(input)).body.status,"REGISTRATION_CHECKOUT_REQUIRED");
  assert.equal((await call(verification,{lookupFor:async()=>async()=>evidence(ref)})).body.status,"PAYMENT_VERIFIED");
  assert.equal((await call({action:"parent-student-details",name:"Different Student",birthYear:2015})).body.status,"REGISTRATION_FINALIZATION_REQUIRED");
- assert.equal([...f.rows.keys()].filter(k=>k.startsWith("Children/")).length,0);assert.equal(calls,1);
+ assert.equal([...f.rows.keys()].filter(k=>k.startsWith("Children/")).length,1);assert.equal(calls,1);
 });
 test("REG2.3 uncertain provider response preserves the draft and binding; explicit lookup recovers the same request",async()=>{
  const f=setup();let ref,calls=0;
@@ -452,4 +452,33 @@ test("REG 1.5.5 interrupted account creation preserves reservation and retries w
  const cmd={action:"parent-student-enroll",nickname:"PendingNick",pin:"394827",confirmPin:"394827"};
  assert.equal((await call(cmd)).body.status,"ACCOUNT_CREATION_UNCONFIRMED");assert.equal([...f.rows.keys()].filter(k=>k.startsWith("M1StudentAccounts/")).length,0);assert.equal([...f.rows.keys()].filter(k=>k.startsWith("SandboxBillingState/p8-")).length,1);
  f.db.insert=insert;assert.equal((await call(cmd)).body.status,"STUDENT_ENROLLED");assert.equal([...f.rows.keys()].filter(k=>k.startsWith("M1StudentAccounts/")).length,1);
+});
+
+test("REG2.6 verifies payment then automatically creates the bound child with exact birthday in private enrollment ledger",async()=>{
+ const f=setup();let ref,posts=0,paid=false;
+ const providerFor=async()=>async x=>{ref=x;posts++;return {providerId:"test-1",checkoutUrl:url};};
+ const lookupFor=async()=>async()=>paid?evidence(ref):evidence(ref,{status:"pending",payments:[]});
+ const call=input=>dispatchParentCheckout({...f,input,providerFor,lookupFor});
+ await call(combinedRegInput);await call(verification);
+ assert.equal([...f.rows.keys()].filter(k=>k.startsWith("Children/")).length,0);
+ paid=true;assert.equal((await call(verification)).body.status,"PAYMENT_VERIFIED");
+ const recovered=await call({action:"parent-student-recover"});assert.equal(recovered.body.status,"STUDENT_DETAILS_RECOVERED");
+ assert.equal(recovered.body.student.birthYear,2015);
+ const binding=JSON.parse([...f.rows].find(([k])=>k.startsWith("SandboxBillingState/p7-"))[1].stateJson);
+ assert.equal(binding.birthDate,combinedRegInput.birthDate);assert.equal(binding.childId,recovered.body.student.id);
+ await call(verification);assert.deepEqual((await call({action:"parent-student-recover"})).body,recovered.body);
+ assert.equal([...f.rows.keys()].filter(k=>k.startsWith("Children/")).length,1);assert.equal(posts,1);
+ assert.equal([...f.rows.keys()].filter(k=>k.startsWith("M1StudentAccounts/")).length,0);
+});
+test("REG2.6 retains verified payment on interrupted child storage and resumes without a second payment",async()=>{
+ const f=setup();let ref,posts=0;
+ const providerFor=async()=>async x=>{ref=x;posts++;return {providerId:"test-1",checkoutUrl:url};};
+ const lookupFor=async()=>async()=>evidence(ref),call=input=>dispatchParentCheckout({...f,input,providerFor,lookupFor});
+ await call(combinedRegInput);
+ const insert=f.db.insert.bind(f.db);f.db.insert=async(c,...args)=>{if(c==="Children")throw Error("temporary storage failure");return insert(c,...args);};
+ assert.equal((await call(verification)).body.status,"PAYMENT_VERIFIED");
+ assert.notEqual((await call({action:"parent-student-recover"})).body.status,"STUDENT_DETAILS_RECOVERED");
+ f.db.insert=insert;
+ assert.equal((await call({action:"parent-student-recover"})).body.status,"STUDENT_DETAILS_RECOVERED");
+ assert.equal(posts,1);assert.equal([...f.rows.keys()].filter(k=>k.startsWith("Children/")).length,1);
 });

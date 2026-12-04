@@ -4,14 +4,17 @@ const scope="m1-p7-student-enrollment";
 const ref=x=>typeof x==="string"?x:x?._id??x?.id;
 const reply=(http,status,extra={})=>({http,body:{ok:http===200,status,...extra}});
 const validName=x=>typeof x==="string"&&x===x.trim()&&x.length<=48&&(/^[\p{L}\p{M} .'’ -]+$/u.test(x)&&/\p{L}/u.test(x)||/^(Test|Sample|Demo)(?: [A-Za-z0-9 -]{1,40})?$/.test(x));
-export async function savePaidStudentDetails({input,payment,db,crypto,clock,authority}){
+export async function savePaidStudentDetails({input,payment,db,crypto,clock,authority,registration}){
  const name=typeof input.name==="string"?input.name.trim().replace(/ +/g," "):"",year=input.birthYear;
  if(!validName(name)||!Number.isInteger(year)||year<1900||year>new Date(clock.now()).getUTCFullYear())return reply(400,"INVALID_INPUT");
  if(payment?.status!=="verified"||payment.amountMinor!==36000||payment.currency!=="MYR"||!/^qa-j2-[a-f0-9]{64}$/.test(payment.parentId??"")||typeof payment.paymentId!=="string"||await authority()!==payment.parentId)return reply(401,"NOT_AUTHORIZED");
+ if(payment.registrationDigest!==undefined){
+  if(!registration||registration.name!==name||typeof registration.birthDate!=="string"||Number(registration.birthDate.slice(0,4))!==year||crypto.identityDigest("m1-reg2-checkout-binding-"+payment.parentId,JSON.stringify([registration.name,registration.birthDate,registration.guardianConsent,registration.amountMinor,registration.currency,registration.membership]))!==payment.registrationDigest)return reply(409,"REGISTRATION_RECONCILIATION_REQUIRED");
+ }
  const parentId=payment.parentId,key="p7-"+crypto.identityDigest(scope,payment.reference);
  const childId="qa-j2-"+crypto.identityDigest("m1-p7-paid-child",payment.reference);
  const inputDigest=crypto.identityDigest("m1-p7-child-details-"+parentId,JSON.stringify([name.toLowerCase(),year]));
- const binding={scope,parentId,reference:payment.reference,providerId:payment.providerId,paymentId:payment.paymentId,childId,inputDigest};
+ const binding={scope,parentId,reference:payment.reference,providerId:payment.providerId,paymentId:payment.paymentId,childId,inputDigest,...(payment.registrationDigest?{registrationDigest:payment.registrationDigest,birthDate:registration.birthDate}:{})};
  const read=async()=>{const r=await db.get(C,key);if(!r)return null;const p=JSON.parse(r.stateJson);if(r.environment!=="sandbox-qa"||typeof r.stateVersion!=="string"||Object.entries(binding).some(([k,v])=>k!=="inputDigest"&&p[k]!==v))throw Error("ENROLLMENT_BINDING_INVALID");return p;};
  // An insert may commit even if its response is lost. Read the same deterministic key
  // once after an uncertain outcome; never issue a second insert in this invocation.
@@ -54,5 +57,9 @@ export async function recoverPaidStudentDetails({payment,db,crypto,clock,authori
  if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
  if(!binding&&!child)return reply(409,"STUDENT_DETAILS_REQUIRED");
  if(!valid(binding,{scope,parentId,reference:payment.reference,providerId:payment.providerId,paymentId:payment.paymentId,childId})||!child||child.childId!==childId||ref(child.parentId)!==parentId||child.accountStatus!=="preview-test"||typeof child.stateVersion!=="string"||!validName(child.name)||!Number.isInteger(child.birthYear)||child.birthYear<1900||child.birthYear>new Date(clock.now()).getUTCFullYear()||JSON.parse(binding.stateJson).inputDigest!==crypto.identityDigest("m1-p7-child-details-"+parentId,JSON.stringify([child.name.toLowerCase(),child.birthYear])))return reply(409,"RECONCILIATION_REQUIRED");
+ if(payment.registrationDigest){
+  const b=JSON.parse(binding.stateJson);
+  if(b.registrationDigest!==payment.registrationDigest||typeof b.birthDate!=="string"||Number(b.birthDate.slice(0,4))!==child.birthYear||crypto.identityDigest("m1-reg2-checkout-binding-"+parentId,JSON.stringify([child.name,b.birthDate,true,36000,"MYR","robotics-monthly"]))!==payment.registrationDigest)return reply(409,"REGISTRATION_RECONCILIATION_REQUIRED");
+ }
  return reply(200,"STUDENT_DETAILS_RECOVERED",{student:{id:childId,name:child.name,birthYear:child.birthYear}});
 }

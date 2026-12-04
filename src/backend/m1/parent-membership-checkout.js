@@ -153,10 +153,11 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    const draft=await dispatchPendingRegistration({input:{action:"parent-registration-status"},token,db,crypto,clock});
    if(!draft.body.ok||!draft.body.registration||registrationDigest(draft.body.registration)!==initial.registrationDigest)return reply(409,"REGISTRATION_RECONCILIATION_REQUIRED");
    if(combined&&registrationDigest(registration)!==initial.registrationDigest)return reply(409,"REGISTRATION_DETAILS_CONFLICT");
+   registration=draft.body.registration;
   }
   // The old manual student-details path must not replace a bound full birthday.
   // REG2.6 will finalize the verified draft directly.
-  if(initial?.registrationDigest&&(details||enrollment))return reply(409,"REGISTRATION_FINALIZATION_REQUIRED");
+  if(initial?.registrationDigest&&details)return reply(409,"REGISTRATION_FINALIZATION_REQUIRED");
   if(history){
    const p=decode(old);
    if(p?.status!=="verified")return reply(409,"MEMBERSHIP_NOT_ENROLLED");
@@ -242,8 +243,8 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    }
    if(!evidence.ok)return reply(evidence.status==="PAYMENT_PENDING"&&!details&&!enrollment&&!recoveringStudent&&!checkingNickname?200:409,evidence.status,evidence.status==="PAYMENT_PENDING"?{amountMinor:36000,currency:"MYR",checkoutUrl:p.checkoutUrl}:{});
    if(p.status==="verified"&&p.paymentId!==evidence.paymentId)return reply(409,"PAYMENT_REVIEW_REQUIRED");
-   if(checkingNickname){try{return await checkPaidNickname({input,payment:p,db,crypto,clock,authority,studentCryptoFor});}catch{return reply(503,"NICKNAME_CHECK_UNAVAILABLE");}}
-   if(recoveringStudent){try{return await recoverPaidStudentDetails({payment:p,db,crypto,clock,authority});}catch{return reply(503,"STUDENT_DETAILS_STORAGE_UNCONFIRMED");}}
+   if(checkingNickname&&!p.registrationDigest){try{return await checkPaidNickname({input,payment:p,db,crypto,clock,authority,studentCryptoFor});}catch{return reply(503,"NICKNAME_CHECK_UNAVAILABLE");}}
+   if(recoveringStudent&&!p.registrationDigest){try{return await recoverPaidStudentDetails({payment:p,db,crypto,clock,authority});}catch{return reply(503,"STUDENT_DETAILS_STORAGE_UNCONFIRMED");}}
    // One provider payment may satisfy at most one enrollment. Durable claim survives CAS conflicts.
    const claimKey="p6-"+crypto.identityDigest("m1-p6-payment-binding",evidence.paymentId);
    const binding={scope:"m1-p6-payment-binding",parentId,reference:p.reference,providerId:p.providerId,paymentId:evidence.paymentId,amountMinor:36000,currency:"MYR"};
@@ -258,6 +259,26 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
      if(current?.status==="verified"&&current.paymentId===evidence.paymentId&&current.reference===p.reference&&current.receipt&&await authority()===parentId)await receiptEmailFor({record:current,parentId,authority});
     }catch{console.warn("M1_RECEIPT_EMAIL_UNCONFIRMED");}
    }
+   async function finalizeCombined(record){
+    if(!record.registrationDigest)return null;
+    const draft=await dispatchPendingRegistration({input:{action:"parent-registration-status"},token,db,crypto,clock});
+    const r=draft.body.registration;
+    if(!draft.body.ok||!r||registrationDigest(r)!==record.registrationDigest)return reply(409,"REGISTRATION_RECONCILIATION_REQUIRED");
+    return await saveRegistrationDetails({input:{name:r.name,birthYear:Number(r.birthDate.slice(0,4))},registration:r,payment:record,db,crypto,clock,authority});
+   }
+   async function completeVerified(record,row){
+    if(record.registrationDigest){
+     const finalized=await finalizeCombined(record);
+     if(finalized?.http!==200){
+      // Payment stays verified even if student storage needs reconciliation.
+      if(recoveringStudent||checkingNickname||enrollment)return finalized;
+      return await present(row);
+     }
+     if(recoveringStudent)return await recoverPaidStudentDetails({payment:record,db,crypto,clock,authority});
+     if(checkingNickname)return await checkPaidNickname({input,payment:record,db,crypto,clock,authority,studentCryptoFor});
+    }
+    return enrollment?await enrollPaidNickname({input,payment:record,db,crypto,clock,authority,studentCryptoFor}):details?await saveRegistrationDetails({input,payment:record,db,crypto,clock,authority}):await present(row);
+   }
    if(p.status==="verified"){
     // Backfill legacy verified records on an authenticated recheck; a receipt
     // storage failure must not revoke payment or prevent student registration.
@@ -268,7 +289,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
      }catch{console.warn("M1_RECEIPT_BACKFILL_UNCONFIRMED");}
     }
     await deliverReceipt();
-    return enrollment?await enrollPaidNickname({input,payment:p,db,crypto,clock,authority,studentCryptoFor}):details?await saveRegistrationDetails({input,payment:p,db,crypto,clock,authority}):await present(old);
+    return await completeVerified(p,old);
    }
    const {terminalProof:discardedProof,...verifiedBase}=p;
    const verified={...verifiedBase,status:"verified",paymentId:evidence.paymentId,verifiedAt:clock.now()};
@@ -278,7 +299,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    const fresh=await db.get(C,key),record=decode(fresh);
    if(record?.status!=="verified"||record.paymentId!==evidence.paymentId||record.providerId!==p.providerId||record.reference!==p.reference||(won===true&&fresh.stateVersion!==next.stateVersion))return reply(409,"RECONCILIATION_REQUIRED");
    await deliverReceipt();
-   return enrollment?await enrollPaidNickname({input,payment:record,db,crypto,clock,authority,studentCryptoFor}):details?await saveRegistrationDetails({input,payment:record,db,crypto,clock,authority}):await present(fresh);
+   return await completeVerified(record,fresh);
   }
   const prior=decode(old),retry=terminalProof(prior);
   if(!combined&&input?.action==="parent-checkout-create"){
