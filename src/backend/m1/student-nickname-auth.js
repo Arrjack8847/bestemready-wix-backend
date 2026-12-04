@@ -181,6 +181,23 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
     const result=await saveLearningActivity({db,resolveStudent:resolveFor({kind:input.event.mode,projectId:input.event.projectId}),course:input.course,event:input.event,clock:clock.now,newVersion:crypto.newVersion});
     return refusal??{http:result.ok?200:result.status==="INVALID_INPUT"?400:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="PROGRESS_CONFLICT"?409:503,body:result};
    }
+   // LS6: one authenticated display read; do not reuse this result to authorize mutations.
+   if(input?.action==="nickname-lab-overview"){
+    if(!exact(input,["action"]))return reply(400,"INVALID_INPUT");
+    const found=await readSession(token);if(!found)return reply(401,"STUDENT_AUTH_REQUIRED");
+    const m=await readInitialMembership({db,crypto:await membershipCryptoFor(),clock,studentId:found.account.studentId,accountId:found.row.accountId});
+    if(m.status!=="active"||!Number.isSafeInteger(m.expiresAt)||clock.now()>=m.expiresAt)return reply(403,m.status==="not_enrolled"?"MEMBERSHIP_REQUIRED":"MEMBERSHIP_EXPIRED");
+    const initial=await learning(false);
+    if(!initial.ok||initial.status!=="LEARNING_RUNNING")return reply(409,initial.status);
+    const p=await readLevelProgress({db,resolveStudent,includeResume:true});
+    if(!p.ok)return reply(p.status==="STUDENT_AUTH_REQUIRED"?401:503,p.status);
+    const l=await learning(false),fresh=await readSession(token),observedAt=clock.now();
+    if(!fresh||!sameSession(found.row,fresh.row)||fresh.account.studentId!==found.account.studentId||fresh.account.pinHash!==found.account.pinHash)return reply(401,"STUDENT_AUTH_REQUIRED");
+    if(!l.ok||l.status!=="LEARNING_RUNNING")return reply(409,l.status);
+    const endsAt=Math.min(l.endsAt,m.expiresAt,fresh.row.expiresAt);
+    if(!Number.isSafeInteger(endsAt)||endsAt<=observedAt||endsAt-observedAt>7200000)return reply(409,"LEARNING_EXPIRED");
+    return reply(200,"LAB_OVERVIEW",{observedAt,endsAt,progression:p.progression,resume:p.resume});
+   }
    if(input?.action==="nickname-level-progress"){
     if(!exact(input,["action"]))return reply(400,"INVALID_INPUT");
     const result=await readLevelProgress({db,resolveStudent});return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:503,body:result};

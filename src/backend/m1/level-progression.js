@@ -26,7 +26,18 @@ export function projectLevelProgress(progress,{verifiedFinalLevels=[]}={}){
  });
  return {policy:"all-required-and-final-build-v1",catalogRevision:catalog.source,quizRevision:bankRevision,currentLevel,courseworkLevel,courseCompleted:rows.every(r=>r.status==="completed"),levels:rows};
 }
-export async function readLevelProgress({db,resolveStudent}){
+// Compact resume projection from the same validated ledger as level progression.
+export function projectLabResume(progress,projection){
+ const a=progress.resumeActivity;
+ if(a?.kind!=="visit")return null;
+ const id=a.projectId,level=levelOf(id),r=projection.levels[level-1];
+ if(!level||!r||r.status==="locked")return null;
+ if(a.mode==="learning"&&(!catalog.learning.includes(id)||progress.completedLessonIds.includes(id)))return null;
+ if(a.mode==="building"&&(![...catalog.building,...catalog.reference].includes(id)||progress.completedProjectIds.includes(id)||catalog.learning.includes(id)&&!progress.completedLessonIds.includes(id)))return null;
+ if(!["learning","building"].includes(a.mode))return null;
+ return {projectId:id,mode:a.mode,level,position:a.position??null};
+}
+export async function readLevelProgress({db,resolveStudent,includeResume=false}){
  try{
   const actor=await resolveStudent();if(actor?.role!=="student"||actor.environment!=="private-preview"||!/^qa-j2-[a-f0-9]{64}$/.test(actor.studentId??""))return {ok:false,status:"STUDENT_AUTH_REQUIRED"};
   const id="m1-"+actor.studentId+"-robot";
@@ -36,6 +47,7 @@ export async function readLevelProgress({db,resolveStudent}){
   const again=await resolveStudent();
   if(again?.studentId!==actor.studentId||again.role!==actor.role||again.environment!==actor.environment)return {ok:false,status:"STUDENT_AUTH_REQUIRED"};
   if(JSON.stringify(finalsAgain)!==JSON.stringify(finals)||(row?.stateVersion??null)!==(fresh?.stateVersion??null)||JSON.stringify(view(fresh,actor.studentId,"robot"))!==JSON.stringify(progress))return {ok:false,status:"PROGRESSION_CHANGED"};
-  return {ok:true,status:"LEVEL_PROGRESS",progression:projectLevelProgress(progress,{verifiedFinalLevels:finalPasses(finals)})};
+  const progression=projectLevelProgress(progress,{verifiedFinalLevels:finalPasses(finals)});
+  return {ok:true,status:"LEVEL_PROGRESS",progression,...(includeResume?{resume:projectLabResume(progress,progression)}:{})};
  }catch{return {ok:false,status:"PROGRESSION_UNAVAILABLE"};}
 }

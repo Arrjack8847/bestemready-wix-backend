@@ -15,3 +15,21 @@ test("PF5 level progress reads independent ledgers in two rounds, then reauthori
  for(const done of pending.splice(0))done(null);
  assert.equal((await result).status,"LEVEL_PROGRESS");assert.equal(events.at(-1),"auth");
 });
+
+import {projectLabResume} from "../src/backend/m1/level-progression.js";
+test("LS6 compact resume projection comes from the same validated course and cannot point into locked levels",()=>{
+ const base={...blank,resumeActivity:{projectId:"funny-cat",mode:"learning",kind:"visit",position:7}};
+ assert.deepEqual(projectLabResume(base,projectLevelProgress(base)),{projectId:"funny-cat",mode:"learning",level:1,position:7});
+ const locked={...base,resumeActivity:{...base.resumeActivity,projectId:"level-2-axe-robot"}};
+ assert.equal(projectLabResume(locked,projectLevelProgress(locked)),null);
+ const complete={...base,completedLessonIds:["funny-cat"]};
+ assert.equal(projectLabResume(complete,projectLevelProgress(complete)),null);
+ const building={...base,resumeActivity:{...base.resumeActivity,mode:"building"}};
+ assert.equal(projectLabResume(building,projectLevelProgress(building)),null);
+ assert.equal(projectLabResume({...building,completedLessonIds:["funny-cat"]},projectLevelProgress(complete)).mode,"building");
+});
+test("LS6 optional combined display projection preserves legacy response shape",async()=>{
+ const actor={role:"student",environment:"private-preview",studentId:"qa-j2-"+"a".repeat(64)},db={get:async()=>null};
+ const plain=await readLevelProgress({db,resolveStudent:async()=>actor}),combined=await readLevelProgress({db,resolveStudent:async()=>actor,includeResume:true});
+ assert.deepEqual(combined,{...plain,resume:null});assert.equal(Object.hasOwn(plain,"resume"),false);
+});
