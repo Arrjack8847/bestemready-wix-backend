@@ -358,8 +358,9 @@ test("CI-N10 full classroom lifecycle: real PIN booking, shared code, staff lear
  const staff={staffId:"staff-preview-owner",version:"v1",permissions:["schedule:attendance"]},admin={...f,resolveStaff:async()=>staff};
  const classroom=input=>dispatchAdminClassroom({...admin,input});
  const opened=await classroom({action:"classroom-open",startAt});assert.equal(opened.status,"CLASSROOM_OPEN");
- const issued=await classroom({action:"classroom-issue",sessionId:opened.session.id,expectedGeneration:0});assert.equal(issued.status,"CLASSROOM_CODE_ISSUED");
- const join={action:"nickname-classroom-join",code:issued.code},level={action:"nickname-project-access",target:{kind:"level",level:1}},start={action:"nickname-learning-start"};
+ assert.equal(opened.session.codeGeneration,1);assert.match(opened.code,/^\d{6}$/);assert.equal(opened.expiresAt,endAt);
+ assert.deepEqual(await classroom({action:"classroom-open",startAt}),opened);
+ const join={action:"nickname-classroom-join",code:opened.code},level={action:"nickname-project-access",target:{kind:"level",level:1}},start={action:"nickname-learning-start"};
  assert.equal((await call(guest,join)).body.status,"CLASSROOM_BOOKING_REQUIRED");
  for(const [index,s] of [a,b].entries()){
   assert.equal((await call(s,level)).body.status,"LEARNING_SESSION_REQUIRED");
