@@ -80,3 +80,26 @@ test("LA3 uncertain final write recovers via verified pass without duplicate att
 });
 
 test("LA7 staff cannot reissue a code for a permanently ended learning session",async()=>{const x=fixture(),i={bookingId:booking.bookingId,revision:booking.revision,childId};const first=await x.service.issue("staff",i);assert.equal((await x.service.redeem("student",{bookingId:i.bookingId,code:first.code})).ok,true);const snap=await x.repo.read(),b=snap.state.bookings[0];await x.repo.compareAndSet(snap.version,{...snap.state,learning:[{bookingId:b.bookingId,passRevision:b.revision,staffId:"fixture-staff-0001",authorizedAt:start+60000,startedAt:start+60000,endsAt:end,endedAt:start+60000}]});assert.equal((await x.service.issue("staff",{...i,revision:b.revision})).ok,false);assert.equal((await x.repo.read()).state.checkins.length,1);});
+
+test("CI3 concurrent issuance cannot invalidate the winning code",async()=>{
+ const x=fixture(),i={bookingId:booking.bookingId,revision:booking.revision,childId};
+ const results=await Promise.all([x.service.issue("staff",i),x.service.issue("staff",i)]);
+ const winners=results.filter(r=>r.ok);assert.equal(winners.length,1);
+ const state=(await x.repo.read()).state;assert.equal(state.checkins.length,1);
+ assert.equal((await x.service.redeem("student",{bookingId:i.bookingId,code:winners[0].code})).ok,true);
+});
+test("CI3 unrelated scheduling conflict still allows issuance retry",async()=>{
+ const x=fixture(),i={bookingId:booking.bookingId,revision:booking.revision,childId};
+ const save=x.repo.compareAndSet;let first=true;
+ x.repo.compareAndSet=async(v,s)=>{if(first){first=false;return {status:"conflict"};}return save(v,s);};
+ const result=await x.service.issue("staff",i);assert.equal(result.ok,true);
+ assert.equal((await x.repo.read()).state.checkins.length,1);
+ assert.equal((await x.service.redeem("student",{bookingId:i.bookingId,code:result.code})).ok,true);
+});
+test("CI3 uncertain issue write never generates a replacement automatically",async()=>{
+ const x=fixture(),i={bookingId:booking.bookingId,revision:booking.revision,childId};
+ const save=x.repo.compareAndSet;let calls=0;
+ x.repo.compareAndSet=async(v,s)=>{calls++;const r=await save(v,s);return r.status==="committed"?{status:"unconfirmed"}:r;};
+ assert.equal((await x.service.issue("staff",i)).ok,false);assert.equal(calls,1);
+ assert.equal((await x.repo.read()).state.checkins.length,1);
+});
