@@ -360,11 +360,24 @@ test("CI-N10 full classroom lifecycle: real PIN booking, shared code, automatic 
  assert.equal(opened.session.codeGeneration,1);assert.match(opened.code,/^\d{6}$/);assert.equal(opened.expiresAt,endAt);
  assert.deepEqual(await classroom({action:"classroom-open",startAt}),opened);
  const join={action:"nickname-classroom-join",code:opened.code},level={action:"nickname-project-access",target:{kind:"level",level:1}},start={action:"nickname-learning-start"};
- const guestJoin=await call(guest,join);assert.equal(guestJoin.body.status,"CHECKED_IN");assert.deepEqual((await call(guest,join)).body,guestJoin.body);
+ // LS9.2: observe the actual single scheduling write, not just the HTTP receipt.
+ const writes=[],replace=f.db.replaceIfVersion;
+ f.db.replaceIfVersion=async(c,id,v,row)=>{const won=await replace(c,id,v,row);if(won&&id==="combined-scheduling-preview-v1")writes.push(JSON.parse(row.stateJson));return won;};
+ const freshGuest=await call(guest,{...join,includeLab:true});assert.equal(freshGuest.http,200);assert.equal(freshGuest.body.labOverview.status,"LAB_OVERVIEW");
+ const {labOverview:guestOverview,...guestReceipt}=freshGuest.body,guestJoin={...freshGuest,body:guestReceipt};
+ assert.equal(guestJoin.body.status,"CHECKED_IN");assert.equal(writes.length,1);
+ const atomic=writes[0],atomicBooking=atomic.bookings.find(x=>x.bookingId===guestReceipt.bookingId),atomicLearning=atomic.learning.find(x=>x.bookingId===guestReceipt.bookingId);
+ assert.equal(atomicBooking.bookingStatus,"attended");assert.equal(atomicLearning.passRevision,atomicBooking.revision);assert.equal(atomicLearning.startedAt,f.time.value);assert.equal(atomicLearning.endsAt,endAt);
+ assert.ok(atomic.checkins.some(x=>x.bookingId===guestReceipt.bookingId&&x.status==="redeemed"&&x.grantRevision===atomicBooking.revision));
+ assert.ok(atomic.learningAudit.some(x=>x.bookingId===guestReceipt.bookingId&&x.kind==="authorize-learning"));
+ assert.deepEqual((await call(guest,join)).body,guestJoin.body);assert.equal(writes.length,1);
+ assert.equal((await call(guest,{...join,includeLab:true})).body.labOverview.endsAt,guestOverview.endsAt);assert.equal(writes.length,1);
  for(const [index,s] of [a,b].entries()){
   assert.equal((await call(s,level)).body.status,"LEARNING_SESSION_REQUIRED");
-  const r=await call(s,join);assert.equal(r.body.status,"CHECKED_IN",JSON.stringify(r.body));assert.equal(r.body.bookingId,bookings[index]);
-  assert.deepEqual((await call(s,join)).body,r.body);
+  const before=writes.length,r=await call(s,index===0?{...join,includeLab:true}:join);assert.equal(r.body.status,"CHECKED_IN",JSON.stringify(r.body));assert.equal(r.body.bookingId,bookings[index]);assert.equal(writes.length,before+1);
+  const {labOverview,...receipt}=r.body;
+  if(index===0){assert.equal(labOverview.endsAt,endAt);assert.ok(writes.at(-1).learning.some(x=>x.bookingId===receipt.bookingId&&x.endsAt===endAt));}
+  assert.deepEqual((await call(s,join)).body,receipt);
  }
  const roster=await classroom({action:"classroom-status"});assert.equal(roster.status,"ADMIN_CLASSROOM");assert.equal(roster.items.length,3);assert.ok(roster.items.every(x=>x.status==="attended"&&x.checkedInAt!==null));
  const attendanceAudit=(await repo.read()).state.n5;
