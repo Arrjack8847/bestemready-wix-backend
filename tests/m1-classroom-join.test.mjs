@@ -1,4 +1,5 @@
 import {test} from "node:test";
+import {dispatchAdminLearning,studentLearning} from "../src/backend/m1/learning-session.js";
 import assert from "node:assert/strict";
 import {createClassroomJoin} from "../src/backend/m1/booking/classroom-join.js";
 import {createClassroomCodeEngine} from "../src/backend/m1/booking/classroom-code.js";
@@ -24,3 +25,39 @@ test("same session recovers once even after close; other device requires staff",
 test("known CAS conflict retries without a second attempt reservation",async()=>{const f=await fixture();f.mode("conflict");assert.equal((await f.e.join("012345")).status,"CHECKED_IN");assert.equal(f.charges(),1);assert.equal(f.commits(),2);assert.equal(f.state().n5.length,1);});
 test("uncertain commit is not blindly replayed; original session can reconcile",async()=>{const f=await fixture();f.mode("unconfirmed");assert.equal((await f.e.join("012345")).status,"COMMIT_UNCONFIRMED");assert.equal(f.commits(),1);assert.equal((await f.e.join("012345")).status,"CHECKED_IN");assert.equal(f.commits(),1);});
 test("nickname dispatcher recognizes join and refuses malformed or unauthenticated calls",async()=>{const id=createNicknameIdentity({db:{},crypto:{},clock:{now:()=>start},rate:{}});assert.equal((await id.dispatch({action:"nickname-classroom-join",code:"12"})).body.status,"INVALID_INPUT");assert.equal((await id.dispatch({action:"nickname-classroom-join",code:"012345"})).body.status,"STUDENT_AUTH_REQUIRED");});
+
+test("CI-N7 classroom pass authorizes real learning dispatcher, starts once and expires at booking end",async()=>{
+ const f=await fixture();
+ const joined=await f.e.join("012345");assert.equal(joined.status,"CHECKED_IN");
+ let now=start+1000,row={environment:"private-preview",stateVersion:"schedule-v1",stateJson:JSON.stringify(f.state())},writes=0;
+ const crypto={identityDigest:(scope,value)=>scope==="m1-a6-checkin-key-v1"?passSecret:scope==="m1-initial-membership-v1"?"membership-fixture":scope==="m1-p6-payment-binding"?"payment-fixture":"renewal-fixture"};
+ const activatedAt=Date.parse("2026-11-04T11:00:00+08:00");
+ const payment={parentId,reference:"p5-"+"d".repeat(32),providerId:"provider-fixture",paymentId:"payment-fixture",amountMinor:36000,currency:"MYR"};
+ const membership={...payment,scope:"m1-initial-membership-v1",environment:"sandbox",studentId:childId,accountId,course:"robot",status:"active",activatedAt,expiresAt:end};
+ const billing=record=>({environment:"sandbox-qa",stateVersion:"billing-v1",stateJson:JSON.stringify(record)});
+ const db={get:async(collection,id)=>{
+  if(collection==="NizarSchedulingPreview"&&id==="combined-scheduling-preview-v1")return structuredClone(row);
+  if(collection==="Children"&&id===childId)return {childId,parentId,accountStatus:"preview-test",stateVersion:"child-v1"};
+  if(collection==="M1StudentAccounts"&&id===accountId)return {studentId:childId,accountStatus:"preview-test",stateVersion:"account-v1"};
+  if(collection==="SandboxBillingState"&&id==="membership-m1-membership-fixture")return billing(membership);
+  if(collection==="SandboxBillingState"&&id==="p6-payment-fixture")return billing({...payment,scope:"m1-p6-payment-binding"});
+  return null;
+ },replaceIfVersion:async(collection,id,expected,next)=>{assert.equal(collection,"NizarSchedulingPreview");assert.equal(id,"combined-scheduling-preview-v1");if(row.stateVersion!==expected)return false;row=structuredClone(next);writes++;return true;}};
+ const clock={now:()=>now},staff={staffId:"staff-preview-owner",version:"v1",permissions:["schedule:attendance"]};
+ let actor={childId,accountId,sessionVersion:"session-v1",sessionToken:token};
+ const args={db,clock,crypto,resolveStudent:async()=>actor};
+ const booking=f.state().bookings[0],input={action:"authorize-learning",bookingId:booking.bookingId,revision:booking.revision};
+ assert.equal((await studentLearning({...args,start:true})).status,"LEARNING_NOT_AUTHORIZED");
+ assert.equal(writes,0);
+ assert.equal((await dispatchAdminLearning({input,db,clock,resolveStaff:async()=>({...staff,permissions:["schedule:read"]})})).status,"ADMIN_ACCESS_REQUIRED");
+ assert.equal((await dispatchAdminLearning({input,db,clock,resolveStaff:async()=>staff})).status,"LEARNING_AUTHORIZED");
+ assert.equal((await studentLearning(args)).status,"LEARNING_READY");
+ assert.equal(JSON.parse(row.stateJson).learning[0].startedAt,null);
+ now+=5000;
+ const running=await studentLearning({...args,start:true});assert.equal(running.status,"LEARNING_RUNNING");assert.equal(running.endsAt,end);assert.equal(writes,2);
+ now+=1000;
+ assert.equal((await studentLearning({...args,start:true})).endsAt,end);assert.equal(writes,2);
+ actor={...actor,sessionToken:"b".repeat(43)};assert.equal((await studentLearning(args)).status,"CHECKIN_REQUIRED");
+ actor={...actor,sessionToken:token};now=end;
+ assert.equal((await studentLearning(args)).ok,false);assert.equal(writes,2);
+});
