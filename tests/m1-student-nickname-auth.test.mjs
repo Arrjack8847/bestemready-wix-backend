@@ -361,14 +361,14 @@ test("CI-N10 full classroom lifecycle: real PIN booking, shared code, staff lear
  assert.equal(opened.session.codeGeneration,1);assert.match(opened.code,/^\d{6}$/);assert.equal(opened.expiresAt,endAt);
  assert.deepEqual(await classroom({action:"classroom-open",startAt}),opened);
  const join={action:"nickname-classroom-join",code:opened.code},level={action:"nickname-project-access",target:{kind:"level",level:1}},start={action:"nickname-learning-start"};
- assert.equal((await call(guest,join)).body.status,"CLASSROOM_BOOKING_REQUIRED");
+ const guestJoin=await call(guest,join);assert.equal(guestJoin.body.status,"CHECKED_IN");assert.deepEqual((await call(guest,join)).body,guestJoin.body);
  for(const [index,s] of [a,b].entries()){
   assert.equal((await call(s,level)).body.status,"LEARNING_SESSION_REQUIRED");
   const r=await call(s,join);assert.equal(r.body.status,"CHECKED_IN",JSON.stringify(r.body));assert.equal(r.body.bookingId,bookings[index]);
   assert.deepEqual((await call(s,join)).body,r.body);
  }
- const roster=await classroom({action:"classroom-status"});assert.equal(roster.status,"ADMIN_CLASSROOM");assert.equal(roster.items.length,2);assert.ok(roster.items.every(x=>x.status==="attended"&&x.checkedInAt!==null));
- assert.equal((await repo.read()).state.n5.length,2);
+ const roster=await classroom({action:"classroom-status"});assert.equal(roster.status,"ADMIN_CLASSROOM");assert.equal(roster.items.length,3);assert.ok(roster.items.every(x=>x.status==="attended"&&x.checkedInAt!==null));
+ assert.equal((await repo.read()).state.n5.length,3);
  assert.equal((await classroom({action:"classroom-close",sessionId:opened.session.id})).status,"CLASSROOM_CLOSED");
  for(const [index,s] of [a,b].entries()){
   assert.equal((await call(s,start)).body.ok,false);
@@ -393,6 +393,6 @@ test("CI-N10 full classroom lifecycle: real PIN booking, shared code, staff lear
  assert.equal((await call(b,level)).body.status,"LEARNING_SESSION_REQUIRED");assert.equal((await call(b,start)).body.ok,false);
  const saved=await call(a,{action:"nickname-progress-read"});assert.equal(saved.http,200);assert.ok(saved.body.courses[0].completedLessonIds.includes("funny-cat"));
  const state=(await repo.read()).state;
- assert.equal(state.n5.filter(x=>x.kind==="verified-check-in").length,2);assert.equal(state.n5.filter(x=>x.kind==="checkout").length,1);
+ assert.equal(state.n5.filter(x=>x.kind==="verified-check-in").length,3);assert.equal(state.n5.filter(x=>x.kind==="checkout").length,1);
  assert.equal(state.learning.length,2);assert.equal(state.bookings.find(x=>x.bookingId===ba.bookingId).bookingStatus,"checked-out");
 });
