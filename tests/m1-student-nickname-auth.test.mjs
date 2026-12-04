@@ -207,3 +207,36 @@ test("PF2 profile change during progress read cannot return stale identity",asyn
  f.db.get=async(c,id)=>{if(c==="M1StudentProgress"&&!changed){changed=true;const k=[...f.rows.keys()].find(k=>k.startsWith("M1StudentAccounts/"));f.rows.set(k,{...f.rows.get(k),stateVersion:f.crypto.newVersion()});}return get(c,id);};
  const r=await auth.dispatch({action:"nickname-progress-read"},a.studentToken);assert.equal(r.http,401);assert.equal(r.body.student,undefined);
 });
+
+test("BI1 direct booking bounds ownership reads while preserving replay and live authorization",async()=>{
+ const f=setup();await registerStudent({...f,input:registration("SpeedBooking","394827")});
+ grantTestMembership(f);
+ const auth=createNicknameIdentity(f),a=(await auth.dispatch(login("SpeedBooking","394827"))).body;
+ f.rows.set("Children/"+a.student.id,{childId:a.student.id,parentId:"qa-j2-"+"a".repeat(64),accountStatus:"preview-test"});
+ const day=new Date(f.time.value+86400000+28800000).toISOString().slice(0,10),cmd={action:"nickname-booking-create",day,hour:13,requestId:"bi1-speed-booking-001"};
+ const get=f.db.get,reads=[];
+ f.db.get=async(c,id)=>{reads.push(c);return get(c,id);};
+ const result=await auth.dispatch(cmd,a.studentToken);assert.equal(result.http,200);
+ const count=reads.filter(c=>["M1StudentSessions","M1StudentAccounts","Children"].includes(c)).length;
+ assert.ok(count<=53,"Unexpected booking ownership read count: "+count);
+ assert.deepEqual((await auth.dispatch(cmd,a.studentToken)).body,result.body);
+});
+test("BI1 denies booking if session revoked or credential changed during child ownership check",async()=>{
+ for(const change of ["revoke","credential"]){
+  const f=setup();await registerStudent({...f,input:registration("RaceBooking","394827")});
+  grantTestMembership(f);
+  const auth=createNicknameIdentity(f),a=(await auth.dispatch(login("RaceBooking","394827"))).body;
+  f.rows.set("Children/"+a.student.id,{childId:a.student.id,parentId:"qa-j2-"+"a".repeat(64),accountStatus:"preview-test"});
+  const get=f.db.get;let reads=0;
+  f.db.get=async(c,id)=>{
+   if(c==="Children"&&++reads===2){
+    if(change==="revoke")await auth.revoke(a.studentToken);
+    else {const k=[...f.rows.keys()].find(k=>k.startsWith("M1StudentAccounts/"));f.rows.set(k,{...f.rows.get(k),stateVersion:f.crypto.newVersion()});}
+   }
+   return get(c,id);
+  };
+  const day=new Date(f.time.value+86400000+28800000).toISOString().slice(0,10);
+  const result=await auth.dispatch({action:"nickname-booking-create",day,hour:13,requestId:"bi1-race-booking-001"},a.studentToken);
+  assert.equal(result.http,401);assert.equal((await createSchedulingRepository({db:f.db,clock:f.clock.now}).read()).state.bookings.length,0);
+ }
+});
