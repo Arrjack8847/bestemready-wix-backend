@@ -387,7 +387,11 @@ test("CI-N10 full classroom lifecycle: real PIN booking, shared code, automatic 
  // LS7: a replacement login may recover a verified shared-code pass, not duplicate attendance.
  const combined=await call(guest,{...join,includeLab:true});assert.equal(combined.http,200);assert.equal(combined.body.status,"CHECKED_IN");assert.equal(combined.body.bookingId,guestJoin.body.bookingId);
  assert.equal(combined.body.labOverview.status,"LAB_OVERVIEW");assert.equal(combined.body.labOverview.endsAt,endAt);assert.equal(combined.body.labOverview.progression.levels[0].status,"unlocked");assert.ok(combined.body.labOverview.progression.levels.slice(1).every(x=>x.status==="locked"));
- const firstLearning=await call(guest,start);assert.equal(firstLearning.body.status,"LEARNING_RUNNING");
+ // LS9.3: real check-in verifier supplies its already verified aggregate.
+ let schedulingReads=0;const originalGet=f.db.get;
+ f.db.get=async(c,id)=>{if(id==="combined-scheduling-preview-v1")schedulingReads++;return originalGet(c,id);};
+ const firstLearning=await call(guest,start);assert.equal(firstLearning.body.status,"LEARNING_RUNNING");assert.equal(schedulingReads,2,"one initial scheduling read and one final revision check");
+ f.db.get=originalGet;
  const beforeRecovery=(await repo.read()).state;
  const guestAgain=(await auth.dispatch(login("ClassroomGuest","628493"))).body;
  assert.equal(guestAgain.status,"VERIFIED");
@@ -414,6 +418,7 @@ test("CI-N10 full classroom lifecycle: real PIN booking, shared code, automatic 
  const guestThird=(await auth.dispatch(login("ClassroomGuest","628493"))).body;
  assert.equal((await call(guestThird,join)).body.status,"CLASSROOM_STAFF_REQUIRED");
  const endedOverview=await call(guestAgain,{action:"nickname-lab-overview"});assert.equal(endedOverview.body.ok,false);
+ assert.equal((await call(guestAgain,start)).body.status,"LEARNING_NOT_AUTHORIZED");
  const endedAdmission=await call(guestAgain,{...level,includeDeadline:true});assert.equal(endedAdmission.body.ok,false);assert.equal(endedAdmission.body.endsAt,undefined);
  assert.equal((await classroom({action:"classroom-close",sessionId:opened.session.id})).status,"CLASSROOM_CLOSED");
  for(const [index,s] of [a,b].entries()){
