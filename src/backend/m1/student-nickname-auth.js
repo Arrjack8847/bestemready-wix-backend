@@ -251,18 +251,19 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
     const membershipCrypto=await membershipCryptoFor();
     const {repository,readOwner,readEligibility}=checkinContext({db,clock,crypto:membershipCrypto});
     const engine=createClassroomJoin({repository,readOwner,readEligibility,rate,secret:classroomCodeSecret(membershipCrypto),passSecret:checkinPassSecret(membershipCrypto),clock:clock.now,resolveStudent:async()=>{const s=await readSession(token);return s&&sameSession(s.row,found.row)?{childId:s.account.studentId,accountId:s.row.accountId,sessionVersion:s.row.stateVersion,sessionToken:token}:null;}});
-    const result=await engine.join(input.code);
-    // LS8: optional combined display handoff. A failed display read does not
-    // undo or obscure committed attendance; the ordinary receipt remains valid.
-    if(result.ok&&includeLab){
+    const {learningWindow,...result}=await engine.join(input.code,{activateLearning:includeLab});
+    // LS9.2: learning is already committed with attendance. Do not call the
+    // learning activation service again. The revision is internal only; a
+    // concurrent scheduling mutation invalidates this optional display handoff.
+    if(result.ok&&includeLab&&learningWindow){
      try{
-      const [l,p]=await Promise.all([learning(false),readLevelProgress({db,resolveStudent,includeResume:true})]);
-      const fresh=await readSession(token),observedAt=clock.now();
-      if(l.ok&&l.status==="LEARNING_RUNNING"&&p.ok&&fresh&&sameSession(found.row,fresh.row)&&fresh.account.studentId===found.account.studentId&&fresh.account.pinHash===found.account.pinHash){
-       const endsAt=Math.min(l.endsAt,result.validUntil,fresh.row.expiresAt);
+      const p=await readLevelProgress({db,resolveStudent,includeResume:true});
+      const fresh=await readSession(token),current=await repository.read(),observedAt=clock.now();
+      if(current.version===learningWindow.version&&p.ok&&fresh&&sameSession(found.row,fresh.row)&&fresh.account.studentId===found.account.studentId&&fresh.account.pinHash===found.account.pinHash){
+       const endsAt=Math.min(learningWindow.endsAt,result.validUntil,fresh.row.expiresAt);
        if(Number.isSafeInteger(endsAt)&&endsAt>observedAt&&endsAt-observedAt<=7200000)return {http:200,body:{...result,labOverview:{ok:true,status:"LAB_OVERVIEW",observedAt,endsAt,progression:p.progression,resume:p.resume}}};
       }
-     }catch{/* attendance already committed; allow ordinary overview recovery */}
+     }catch{/* attendance and learning already committed; ordinary overview can recover */}
     }
     return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="CLASSROOM_ATTEMPT_LIMIT"?429:result.status==="INVALID_INPUT"?400:["CLASSROOM_UNAVAILABLE","COMMIT_UNCONFIRMED"].includes(result.status)?503:409,body:result};
    }
