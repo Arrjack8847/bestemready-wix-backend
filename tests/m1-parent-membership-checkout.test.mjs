@@ -415,3 +415,19 @@ test("REG2.5 resume restores combined draft and refuses inconsistent binding",as
  const key=[...f.rows.keys()].find(k=>k.startsWith("SandboxBillingState/reg2-"));f.rows.delete(key);
  assert.equal((await dispatchPendingRegistration({...f,input})).body.status,"REGISTRATION_RECONCILIATION_REQUIRED");
 });
+
+test("REG 1.5.4 paid nickname check is scoped, case insensitive and advisory",async()=>{
+ const f=setup();let ref;const providerFor=async()=>async x=>{ref=x;return {providerId:"test-1",checkoutUrl:url};};const lookupFor=async()=>async()=>evidence(ref);
+ const sc=createStudentAuthCrypto({VERCEL_ENV:"preview",STUDENT_AUTH_SECRET:"0123456789abcdef".repeat(4)}),studentCryptoFor=async()=>sc;
+ const call=(input,extra={})=>dispatchParentCheckout({...f,input,providerFor,lookupFor,studentCryptoFor,...extra});
+ const check={action:"parent-nickname-check",nickname:"TestNick"};
+ await call(input);assert.equal((await call(check)).body.status,"PAYMENT_VERIFICATION_REQUIRED");
+ await call(verification);assert.equal((await call(check)).body.status,"STUDENT_DETAILS_REQUIRED");
+ await call({action:"parent-student-details",name:"Test Student",birthYear:2015});
+ assert.equal((await call(check,{token:""})).http,401);assert.equal((await call({...check,pin:"394827"})).http,400);
+ assert.deepEqual((await call(check)).body,{ok:true,status:"NICKNAME_AVAILABLE"});
+ assert.equal([...f.rows.keys()].filter(k=>k.startsWith("M1StudentAccounts/")).length,0);
+ const enrolled=await call({action:"parent-student-enroll",nickname:"TestNick",pin:"394827",confirmPin:"394827"});assert.equal(enrolled.body.status,"STUDENT_ENROLLED");
+ assert.equal((await call({...check,nickname:"testnick"})).body.status,"NICKNAME_RESUMABLE");
+ assert.equal((await call({...check,nickname:"DifferentNick"})).body.status,"STUDENT_ALREADY_ENROLLED");
+});
