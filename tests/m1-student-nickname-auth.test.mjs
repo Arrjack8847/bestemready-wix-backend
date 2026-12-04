@@ -367,7 +367,10 @@ test("CI-N10 full classroom lifecycle: real PIN booking, shared code, automatic 
   assert.deepEqual((await call(s,join)).body,r.body);
  }
  const roster=await classroom({action:"classroom-status"});assert.equal(roster.status,"ADMIN_CLASSROOM");assert.equal(roster.items.length,3);assert.ok(roster.items.every(x=>x.status==="attended"&&x.checkedInAt!==null));
- assert.equal((await repo.read()).state.n5.length,3);
+ const attendanceAudit=(await repo.read()).state.n5;
+ assert.equal(attendanceAudit.length,4);
+ assert.equal(attendanceAudit.filter(x=>x.kind==="verified-check-in").length,3);
+ assert.deepEqual(attendanceAudit.filter(x=>x.kind==="walk-in").map(x=>x.bookingId),[guestJoin.body.bookingId]);
  assert.equal((await classroom({action:"classroom-close",sessionId:opened.session.id})).status,"CLASSROOM_CLOSED");
  for(const [index,s] of [a,b].entries()){
   assert.equal((await call(s,start)).body.status,"LEARNING_RUNNING");
