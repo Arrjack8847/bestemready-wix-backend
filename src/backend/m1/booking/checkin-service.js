@@ -28,12 +28,19 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
  const paid=async(s,o,now)=>{const e=effectiveEligibility(s,o,await readEligibility(o),now);return e.membership==="active"&&Number.isSafeInteger(e.validUntil)&&e.validUntil>now?e:null;};
  async function issue(actor,{bookingId,revision,childId}){
   if(!validId(bookingId)||!validId(revision)||!isChildId(childId))return fail("ISSUE_INVALID_INPUT");
+  // CI3: retry unrelated scheduling conflicts, but never silently replace a
+  // code issued or modified by another operation during this command.
+  let originalCodes;
   try{for(let retry=0;retry<8;retry++){
    const a=await staff(actor);if(!a)return fail("ISSUE_STAFF_AUTH_REQUIRED");
    const snap=await repository.read(),s=structuredClone(snap.state),now=clock(),b=s.bookings.find(x=>x.bookingId===bookingId&&x.childId===childId&&x.revision===revision);
    if(!inHour(b,now))return fail("ISSUE_BOOKING_NOT_CURRENT");
    if(!transferable(s,b,now)||extensionFor(s,b))return fail("ISSUE_LEARNING_STATE_CONFLICT");
-   if(codes(s).filter(c=>c.bookingId===b.bookingId).length>=10)return fail("ISSUE_LIMIT_REACHED");
+   const bookingCodes=codes(s).filter(c=>c.bookingId===b.bookingId);
+   const observedCodes=JSON.stringify(bookingCodes);
+   if(originalCodes===undefined)originalCodes=observedCodes;
+   else if(originalCodes!==observedCodes)return fail("ISSUE_CODE_STATE_CHANGED");
+   if(bookingCodes.length>=10)return fail("ISSUE_LIMIT_REACHED");
    const o=await readOwner(childId,b.parentId);if(o?.childId!==childId||o.parentId!==b.parentId)return fail("ISSUE_OWNER_UNCONFIRMED");
    if(!await paid(s,o,now))return fail("ISSUE_MEMBERSHIP_INACTIVE");
    const fresh=await staff(actor);if(fresh?.staffId!==a.staffId||fresh.version!==a.version||!sameOwner(o,await readOwner(childId,b.parentId)))return fail("ISSUE_AUTHORITY_CHANGED");
