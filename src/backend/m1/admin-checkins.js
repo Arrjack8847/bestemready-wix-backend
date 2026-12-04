@@ -2,7 +2,7 @@
 import {createSchedulingRepository} from "./booking/repository.js";
 import {createCombinedCheckin} from "./booking/checkin-service.js";
 import {createClassroomEngine} from "./booking/classroom-session.js";
-import {createClassroomCodeEngine} from "./booking/classroom-code.js";
+import {createClassroomCodeEngine,classroomCodeFor} from "./booking/classroom-code.js";
 export const classroomCodeSecret=crypto=>crypto.identityDigest("m1-classroom-code-key-v1","classroom@example.invalid");
 export const checkinPassSecret=crypto=>crypto.identityDigest("m1-a6-checkin-key-v1","checkin@example.invalid");
 import {readInitialMembership} from "./membership-status.js";
@@ -38,7 +38,7 @@ export function checkinContext({db,clock,crypto,resolveStaff=async()=>null,resol
 export function classroomContext({db,clock,crypto,resolveStaff}){
  const repository=createSchedulingRepository({db,clock:clock.now});
  const secret=classroomCodeSecret(crypto);
- return {repository,lifecycle:createClassroomEngine({repository,resolveStaff,clock:clock.now}),codes:createClassroomCodeEngine({repository,resolveStaff,secret,clock:clock.now})};
+ return {repository,lifecycle:createClassroomEngine({repository,resolveStaff,clock:clock.now,codeFor:(id,history)=>classroomCodeFor(secret,id,history)}),codes:createClassroomCodeEngine({repository,resolveStaff,secret,clock:clock.now})};
 }
 export async function dispatchAdminCheckins({input,db,clock,resolveStaff,membershipCryptoFor}){
  const actor=await resolveStaff();if(!actor)return fail("ADMIN_ACCESS_REQUIRED");

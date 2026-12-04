@@ -30,7 +30,7 @@ export function activeClassroom(s,now){
  return classroomSessions(s).find(r=>r.closedAt===null&&r.openedAt<=now&&r.startAt<=now&&now<r.endAt)??null;
 }
 const fail=status=>({ok:false,status});
-export function createClassroomEngine({repository,resolveStaff,clock=Date.now,newId=randomUUID}){
+export function createClassroomEngine({repository,resolveStaff,clock=Date.now,newId=randomUUID,codeFor}){
  async function staff(actor){const a=await resolveStaff(actor);return a&&id(a.staffId)&&typeof a.version==="string"&&a.version&&a.permissions?.includes("schedule:attendance")?a:null;}
  async function change(actor,command){
   const opening=command?.action==="open",closing=command?.action==="close";
@@ -45,20 +45,35 @@ export function createClassroomEngine({repository,resolveStaff,clock=Date.now,ne
     const fresh=await staff(actor);
     if(fresh?.staffId!==original.staffId||fresh.version!==original.version)return fail("STAFF_REQUIRED");
     const at=clock();if(!time(at)||at<now)return fail("CLASSROOM_UNAVAILABLE");
-    let next,result;
+    let next,result,display;
     if(opening){
      const day=businessDay(at),startAt=command.startAt,endAt=startAt+HOUR;
      if(!validSlot(day,startAt,endAt)||at<startAt||at>=endAt)return fail("CLASSROOM_NOT_CURRENT");
      const existing=rows.find(r=>r.startAt===startAt);
-     if(existing&&existing.closedAt===null)return {ok:true,status:"CLASSROOM_OPEN",session:classroomSummary(existing)};
+     if(existing&&existing.closedAt===null){
+      if(!codeFor||existing.codeState){
+       const history=existing.codeState?.digests;
+       if(codeFor&&history){
+        const d=codeFor(existing.id,history.slice(0,-1));
+        if(d.digest===history.at(-1))display=d.plain;
+       }
+       return {ok:true,status:"CLASSROOM_OPEN",session:classroomSummary(existing),...(display!==undefined?{code:display,expiresAt:existing.endAt}:{})};
+      }
+      // Repair an already-open legacy session with no code, without replacing its ID.
+      const d=codeFor(existing.id,[]);display=d.plain;
+      result={...existing,codeState:{issuedAt:at,digests:[d.digest]}};
+      next=rows.map(r=>r.id===existing.id?result:r);
+     }else{
      const currentId=existing?.id??null;
      if(observedId===undefined)observedId=currentId;
      else if(observedId!==currentId)return fail("CLASSROOM_CHANGED");
      candidate??=newId();
      if(!id(candidate)||rows.some(r=>r.id===candidate))return fail("CLASSROOM_UNAVAILABLE");
      result={id:candidate,day,startAt,endAt,openedAt:at,closedAt:null,staffId:original.staffId};
+     if(codeFor){const d=codeFor(candidate,[]);display=d.plain;result.codeState={issuedAt:at,digests:[d.digest]};}
      // Retain only current/future rows; expired sessions grant no access.
      next=[...rows.filter(r=>r.endAt>at&&r.startAt!==startAt),result];
+     }
     }else{
      const existing=rows.find(r=>r.id===command.sessionId);
      if(!existing)return fail("CLASSROOM_CHANGED");
@@ -71,7 +86,7 @@ export function createClassroomEngine({repository,resolveStaff,clock=Date.now,ne
     const saved=await repository.compareAndSet(snap.version,state);
     if(saved.status==="conflict")continue;
     if(saved.status!=="committed")return fail("COMMIT_UNCONFIRMED");
-    return {ok:true,status:opening?"CLASSROOM_OPEN":"CLASSROOM_CLOSED",session:classroomSummary(result)};
+    return {ok:true,status:opening?"CLASSROOM_OPEN":"CLASSROOM_CLOSED",session:classroomSummary(result),...(display!==undefined?{code:display,expiresAt:result.endAt}:{})};
    }
    return fail("CLASSROOM_CHANGED");
   }catch{return fail("CLASSROOM_UNAVAILABLE");}
