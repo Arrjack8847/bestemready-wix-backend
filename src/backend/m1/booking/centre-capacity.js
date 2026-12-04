@@ -1,5 +1,5 @@
 import {reservedExtensionSlots} from "./learning-extensions.js";
-import {POLICY,dayStart,HOUR} from "./policy.js";
+import {POLICY,dayStart,HOUR,isQaNoonSlot} from "./policy.js";
 const exact=(x,k)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(v=>Object.hasOwn(x,v));
 export const validCapacityWeek=w=>Array.isArray(w)&&w.length===7&&w.every(a=>Array.isArray(a)&&a.length===POLICY.openHours.length&&a.every(n=>Number.isInteger(n)&&n>=1&&n<=POLICY.capacityPerActivity));
 export const defaultCapacityWeek=()=>Array.from({length:7},()=>POLICY.openHours.map(()=>POLICY.capacityPerActivity));
@@ -7,6 +7,7 @@ export const capacityWeek=s=>s.centreCapacity?.week??defaultCapacityWeek();
 export function capacityFor(s,target){
  if(target.activity!=="robotics")return POLICY.capacityPerActivity;
  const start=dayStart(target.day),day=(new Date(start+8*HOUR).getUTCDay()+6)%7,i=POLICY.openHours.indexOf((target.startAt-start)/HOUR);
+ if(i<0&&isQaNoonSlot(target.day,(target.startAt-start)/HOUR,target.activity))return POLICY.capacityPerActivity;
  if(i<0)throw Error("INVALID_CAPACITY_SLOT");
  return capacityWeek(s)[day][i];
 }
