@@ -319,3 +319,17 @@ test("PAY5.2 optional provider metadata stays unknown, and invalid settlement ca
  assert.throws(()=>initialPaymentReceipt(record,evidence(reference,{status:"pending"})));
  assert.throws(()=>initialPaymentReceipt({...record,paymentId:"different"},evidence(reference)));
 });
+
+
+test("REG 1.4 storage read failure returns a safe registration-specific diagnostic",async()=>{
+ const f=setup();let ref;const providerFor=async()=>async x=>{ref=x;return {providerId:"test-1",checkoutUrl:url};};const lookupFor=async()=>async()=>evidence(ref);
+ await dispatchParentCheckout({...f,input,providerFor});
+ assert.equal((await dispatchParentCheckout({...f,input:verification,lookupFor})).body.status,"PAYMENT_VERIFIED");
+ const original=f.db.get.bind(f.db);f.db.get=async(c,id)=>{if(c==="Children")throw Error("private database failure");return original(c,id);};
+ const details={action:"parent-student-details",name:"Test Student",birthYear:2015};
+ const result=await dispatchParentCheckout({...f,input:details,lookupFor});
+ assert.deepEqual(result,{http:503,body:{ok:false,status:"STUDENT_DETAILS_STORAGE_UNCONFIRMED"}});
+ f.db.get=original;
+ assert.equal((await dispatchParentCheckout({...f,input:details,lookupFor})).body.status,"STUDENT_DETAILS_SAVED");
+ assert.equal([...f.rows.keys()].filter(k=>k.startsWith("Children/")).length,1);
+});

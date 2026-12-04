@@ -80,6 +80,11 @@ export function initialPaymentReceipt(record,observation){
  const reported=typeof payment.created_at==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})?$/.test(payment.created_at)&&Number.isFinite(Date.parse(payment.created_at))?payment.created_at:null;
  return {schema:"bsr-initial-receipt-v1",receiptNumber:"BSR-SBX-"+record.reference.slice(3).toUpperCase(),environment:"sandbox",description:"Initial Robotics membership",amountMinor:36000,currency:"MYR",status:"paid",reference:record.reference,providerId:record.providerId,paymentId:record.paymentId,paymentMethod:method,providerReportedCreatedAt:reported,verifiedAt:record.verifiedAt};
 }
+// Keep storage failures distinct from parent authentication failures. No raw errors or IDs leave Wix.
+async function saveRegistrationDetails(args){
+ try{return await savePaidStudentDetails(args);}
+ catch{return reply(503,"STUDENT_DETAILS_STORAGE_UNCONFIRMED");}
+}
 export async function dispatchParentCheckout({input,token="",db,crypto,clock,providerFor,lookupFor,recoverySearchFor,studentCryptoFor,depositProviderFor,receiptEmailFor}){
  try{
   const availability=input?.action==="parent-booking-availability";
@@ -227,7 +232,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
      }catch{console.warn("M1_RECEIPT_BACKFILL_UNCONFIRMED");}
     }
     await deliverReceipt();
-    return enrollment?await enrollPaidNickname({input,payment:p,db,crypto,clock,authority,studentCryptoFor}):details?await savePaidStudentDetails({input,payment:p,db,crypto,clock,authority}):await present(old);
+    return enrollment?await enrollPaidNickname({input,payment:p,db,crypto,clock,authority,studentCryptoFor}):details?await saveRegistrationDetails({input,payment:p,db,crypto,clock,authority}):await present(old);
    }
    const {terminalProof:discardedProof,...verifiedBase}=p;
    const verified={...verifiedBase,status:"verified",paymentId:evidence.paymentId,verifiedAt:clock.now()};
@@ -237,7 +242,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    const fresh=await db.get(C,key),record=decode(fresh);
    if(record?.status!=="verified"||record.paymentId!==evidence.paymentId||record.providerId!==p.providerId||record.reference!==p.reference||(won===true&&fresh.stateVersion!==next.stateVersion))return reply(409,"RECONCILIATION_REQUIRED");
    await deliverReceipt();
-   return enrollment?await enrollPaidNickname({input,payment:record,db,crypto,clock,authority,studentCryptoFor}):details?await savePaidStudentDetails({input,payment:record,db,crypto,clock,authority}):await present(fresh);
+   return enrollment?await enrollPaidNickname({input,payment:record,db,crypto,clock,authority,studentCryptoFor}):details?await saveRegistrationDetails({input,payment:record,db,crypto,clock,authority}):await present(fresh);
   }
   const prior=decode(old),retry=terminalProof(prior);
   if((old&&!retry)||statusOnly){if(prior?.status==="verified")return reply(409,"PAYMENT_VERIFICATION_REQUIRED");return await present(old);}
