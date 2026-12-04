@@ -13,7 +13,11 @@ const fail=status=>({ok:false,status});
 export function checkinContext({db,clock,crypto,resolveStaff=async()=>null,resolveStudent=async()=>null}){
  const repository=createSchedulingRepository({db,clock:clock.now});
  async function readOwner(childId,parentId){
-  const c=await db.get("Children",childId),g=await db.get("SandboxBillingState","membership-m1-"+crypto.identityDigest("m1-initial-membership-v1",childId));
+  // CI2: these independent authoritative reads share one round of I/O.
+  const [c,g]=await Promise.all([
+   db.get("Children",childId),
+   db.get("SandboxBillingState","membership-m1-"+crypto.identityDigest("m1-initial-membership-v1",childId))
+  ]);
   if(c?.childId!==childId||ref(c.parentId)!==parentId||c.accountStatus!=="preview-test"||typeof c.stateVersion!=="string"||!g||g.environment!=="sandbox-qa")return null;
   const m=JSON.parse(g.stateJson);if(m.parentId!==parentId||m.studentId!==childId||!/^s1-[a-f0-9]{64}$/.test(m.accountId??""))return null;
   const a=await db.get("M1StudentAccounts",m.accountId);
@@ -31,7 +35,9 @@ export async function dispatchAdminCheckins({input,db,clock,resolveStaff,members
  const read=input?.action==="checkins",issue=input?.action==="issue-checkin",revoke=input?.action==="revoke-checkin";
  if(read?(!exact(input,["action","day","page"])||!Number.isInteger(input.page)||input.page<1||input.page>100):issue||revoke?(!exact(input,["action","bookingId","revision"])||!id(input.bookingId)||!id(input.revision)):true)return fail("INVALID_INPUT");
  if(!read&&!actor.permissions?.includes("schedule:attendance"))return fail("ADMIN_ACCESS_REQUIRED");
- const still=async()=>{const a=await resolveStaff();return a?.staffId===actor.staffId&&a.version===actor.version;};
+ // Return the exact fresh actor that passed the version comparison, not a second unchecked resolution.
+ const currentActor=async()=>{const a=await resolveStaff();return a?.staffId===actor.staffId&&a.version===actor.version?a:null;};
+ const still=async()=>Boolean(await currentActor());
  try{
  const repository=createSchedulingRepository({db,clock:clock.now});
  if(read){
@@ -43,7 +49,7 @@ export async function dispatchAdminCheckins({input,db,clock,resolveStaff,members
   return {ok:true,status:"ADMIN_CHECKINS",day:input.day,page:input.page,total:rows.length,observedAt:now,canIssue:actor.permissions?.includes("schedule:attendance")===true,items:rows.slice((input.page-1)*10,input.page*10).map(b=>{const c=codes(snap.state).find(c=>c.bookingId===b.bookingId&&c.status!=="revoked");return {bookingId:b.bookingId,revision:b.revision,studentId:b.childId,startAt:b.startAt,endAt:b.endAt,status:b.bookingStatus,codeStatus:c?(c.status==="issued"&&now>=c.expiresAt?"expired":c.status):null,expiresAt:c?.expiresAt??null};})};
  }
  if(issue){
-  const {service}=checkinContext({db,clock,crypto:await membershipCryptoFor(),resolveStaff:async()=>await still()?resolveStaff():null});
+  const {service}=checkinContext({db,clock,crypto:await membershipCryptoFor(),resolveStaff:currentActor});
   const snap=await repository.read(),b=snap.state.bookings.find(b=>b.bookingId===input.bookingId&&b.revision===input.revision&&b.activity==="robotics");
   if(!b)return fail("CHECKINS_CHANGED");
   const result=await service.issue(null,{bookingId:b.bookingId,revision:b.revision,childId:b.childId});
