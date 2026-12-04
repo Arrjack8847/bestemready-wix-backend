@@ -1,3 +1,4 @@
+import {readParallelConfig} from "./parallel-config.js";
 import {sandboxCheckoutUrl,sandboxCheckoutUrlFinding} from "./parent-membership-checkout.js";
 import {validateEnrollmentPayment,createSandboxPaymentLookup,enrollmentMerchantConfirmed,terminalUnpaidHistory} from "./parent-payment-verification.js";
 import {createQaAdminAuth} from "./qa-admin-auth.js";
@@ -75,7 +76,7 @@ export async function adminOverviewPost(req){
    }
   }
   if(logout){const result=await (await qa()).logout(token);return reply(200,result);}
-  const resolveStaff=async()=>token?await (await qa()).actor(token):resolveOverviewStaff({enabled:await secret('COMBINED_STAFF_ENABLED'),roster:await secret('COMBINED_STAFF_ROSTER_JSON'),key});
+  const resolveStaff=async()=>token?await (await qa()).actor(token):resolveOverviewStaff({...await readParallelConfig(secret,{enabled:'COMBINED_STAFF_ENABLED',roster:'COMBINED_STAFF_ROSTER_JSON'}),key});
   stage='STAFF_SESSION';
   if(!await resolveStaff())return reply(403,{ok:false,status:'ADMIN_ACCESS_REQUIRED'});
   if(input?.action==='hitpay-checkout-diagnostic'){

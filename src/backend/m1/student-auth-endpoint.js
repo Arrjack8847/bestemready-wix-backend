@@ -1,3 +1,4 @@
+import {readParallelConfig} from './parallel-config.js';
 import {createSandboxDepositRequest} from "./parent-deposit.js";
 // Development student authentication only. Existing preview identity and CMS records are reused.
 import {fetch} from 'wix-fetch';
@@ -48,28 +49,28 @@ export async function studentAuthPost(req){
    if(req.query?.rc!=='test-site'||authorization||proofToken)return bad(403,'SIGN_IN_REFUSED');
    // Validate before reading configuration or contacting a provider.
    if(!validateParentEmailSubmission({...input,action:'parent-email-submit'}).body.ok)return bad(400,'INVALID_INPUT');
-   const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',PARENT_PREVIEW_OPEN_EMAIL:'1',WIX_DEV_DATA_API_KEY:await secret('DEV_DATA_API_KEY'),PARENT_AUTH_SECRET:await secret('PARENT_AUTH_SECRET'),RESEND_API_KEY:await secret('BESTEMREADY_WixV2'),PARENT_PREVIEW_VERIFIED_SENDER:await secret('PARENT_PREVIEW_VERIFIED_SENDER')};
+   const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',PARENT_PREVIEW_OPEN_EMAIL:'1',...await readParallelConfig(secret,{WIX_DEV_DATA_API_KEY:'DEV_DATA_API_KEY',PARENT_AUTH_SECRET:'PARENT_AUTH_SECRET',RESEND_API_KEY:'BESTEMREADY_WixV2',PARENT_PREVIEW_VERIFIED_SENDER:'PARENT_PREVIEW_VERIFIED_SENDER'})};
    const db=createWixStore(env,request),crypto=createAuthCrypto(env),clock={now:()=>Date.now()};
    const result=await requestParentOtp({input,store:db,crypto,clock,mailerFor:email=>createPortalOtpMailer(env,email,request)});
    return reply(origin,result.http,result.body);
   }
   if(['parent-otp-verify','parent-consent','parent-onboarding-logout'].includes(input?.action)){
    if(req.query?.rc!=='test-site'||proofToken)return bad(403,'SIGN_IN_REFUSED');
-   const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',WIX_DEV_DATA_API_KEY:await secret('DEV_DATA_API_KEY'),PARENT_AUTH_SECRET:await secret('PARENT_AUTH_SECRET')};
+   const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',...await readParallelConfig(secret,{WIX_DEV_DATA_API_KEY:'DEV_DATA_API_KEY',PARENT_AUTH_SECRET:'PARENT_AUTH_SECRET'})};
    const db=createWixStore(env,request),crypto=createAuthCrypto(env),clock={now:()=>Date.now()};
    const result=await dispatchParentConsent({input,token:authorization.slice(7),db,crypto,clock});
    return reply(origin,result.http,result.body);
   }
   if(['parent-registration-save','parent-registration-status','parent-registration-resume'].includes(input?.action)){
    if(req.query?.rc!=='test-site'||proofToken)return bad(403,'SIGN_IN_REFUSED');
-   const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',WIX_DEV_DATA_API_KEY:await secret('DEV_DATA_API_KEY'),PARENT_AUTH_SECRET:await secret('PARENT_AUTH_SECRET')};
+   const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',...await readParallelConfig(secret,{WIX_DEV_DATA_API_KEY:'DEV_DATA_API_KEY',PARENT_AUTH_SECRET:'PARENT_AUTH_SECRET'})};
    const db=createWixStore(env,request),crypto=createAuthCrypto(env),clock={now:()=>Date.now()};
    const result=await dispatchPendingRegistration({input,token:authorization.slice(7),db,crypto,clock});
    return reply(origin,result.http,result.body);
   }
   if(['parent-registration-checkout','parent-checkout-create','parent-checkout-status','parent-payment-verify','parent-student-details','parent-student-recover','parent-nickname-check','parent-student-enroll','parent-renewal-status','parent-renewal-create','parent-renewal-verify','parent-membership-history','parent-booking-availability','parent-booking-create','parent-booking-upcoming','parent-booking-cancel','parent-booking-reschedule','parent-waitlist-view','parent-waitlist-join','parent-waitlist-accept','parent-waitlist-decline','parent-booking-history','parent-deposit-status','parent-deposit-create','parent-deposit-verify','parent-pin-recovery-status','parent-pin-recovery-reset'].includes(input?.action)){
    if(req.query?.rc!=='test-site'||proofToken)return bad(403,'SIGN_IN_REFUSED');
-   const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',WIX_DEV_DATA_API_KEY:await secret('DEV_DATA_API_KEY'),PARENT_AUTH_SECRET:await secret('PARENT_AUTH_SECRET')};
+   const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',...await readParallelConfig(secret,{WIX_DEV_DATA_API_KEY:'DEV_DATA_API_KEY',PARENT_AUTH_SECRET:'PARENT_AUTH_SECRET'})};
    const db=createWixStore(env,request),crypto=createAuthCrypto(env),clock={now:()=>Date.now()};
    const result=await dispatchParentCheckout({input,token:authorization.slice(7),db,crypto,clock,receiptEmailFor:args=>sendInitialReceiptEmail({...args,db,crypto,clock,request,configFor:async()=>({enabled:await secret('M1_RECEIPT_EMAIL_ENABLED'),recipient:await secret('RESEND_TEST_RECIPIENT'),sender:await secret('PARENT_PREVIEW_VERIFIED_SENDER'),apiKey:await secret('BESTEMREADY_WixV2')})}),depositProviderFor:async()=>createSandboxDepositRequest({apiKey:await secret('HITPAY_SANDBOX_API_KEY'),request}),providerFor:async()=>createSandboxMembershipRequest({apiKey:await secret('HITPAY_SANDBOX_API_KEY'),request}),recoverySearchFor:async()=>createSandboxCheckoutSearch({apiKey:await secret('HITPAY_SANDBOX_API_KEY'),request}),lookupFor:async()=>createSandboxPaymentLookup({apiKey:await secret('HITPAY_SANDBOX_API_KEY'),merchant:await secret('HITPAY_BUSINESS_ID'),request}),studentCryptoFor:async()=>createStudentAuthCrypto({...env,STUDENT_AUTH_SECRET:await secret('STUDENT_AUTH_SECRET')})});
    return reply(origin,result.http,result.body);
@@ -77,7 +78,7 @@ export async function studentAuthPost(req){
   if(['register','nickname-login','nickname-status','nickname-logout','nickname-progress-read','nickname-course-select','nickname-progress-save','nickname-quiz-start','nickname-quiz-submit','nickname-membership-status','nickname-membership-history','nickname-booking-availability','nickname-booking-upcoming','nickname-booking-history','nickname-booking-create','nickname-booking-cancel','nickname-booking-reschedule','nickname-waitlist-view','nickname-waitlist-join','nickname-waitlist-accept','nickname-waitlist-decline','nickname-checkin-redeem','nickname-checkin-status','nickname-learning-status','nickname-learning-start','nickname-level-progress','nickname-project-access','nickname-final-status','nickname-final-start','nickname-final-submit','nickname-practical-status','nickname-practical-submit','nickname-performance','nickname-recommendations','nickname-xp','nickname-badges','nickname-ranking-status','nickname-ranking-opt-in','nickname-rankings','nickname-streak','nickname-challenges','nickname-level-rewards','nickname-certificates','nickname-academic-notices','nickname-notification-centre','nickname-notification-read','nickname-notification-read-all','nickname-notification-preference'].includes(input?.action)){
    // S1 does not require Resend or a parent proof. Only the deployed QA candidate is intended for use.
    if(req.query?.rc!=='test-site')return bad(403,'SIGN_IN_REFUSED');
-   const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',WIX_DEV_DATA_API_KEY:await secret('DEV_DATA_API_KEY'),STUDENT_AUTH_SECRET:await secret('STUDENT_AUTH_SECRET')};
+   const env={VERCEL_ENV:'preview',WIX_DEV_SITE_ID:'09d613aa-3a95-42ff-9ee3-2aa0c706c447',...await readParallelConfig(secret,{WIX_DEV_DATA_API_KEY:'DEV_DATA_API_KEY',STUDENT_AUTH_SECRET:'STUDENT_AUTH_SECRET'})};
    const db=createWixStore(env,request),crypto=createStudentAuthCrypto(env),clock={now:()=>Date.now()};
    const rate=createStudentRateLimit({db,crypto,clock});
    const result=input.action==='register'?await registerStudent({input,db,crypto,clock,rate}):await createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor:async()=>createAuthCrypto({...env,PARENT_AUTH_SECRET:await secret('PARENT_AUTH_SECRET')})}).dispatch(input,authorization.slice(7));
