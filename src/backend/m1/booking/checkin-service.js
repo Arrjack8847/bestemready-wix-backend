@@ -12,7 +12,7 @@ const inHour=(b,now)=>b&&b.activity==="robotics"&&now>=b.startAt&&now<b.endAt&&b
 export const revokeCheckin=c=>({...c,status:"revoked",claimId:null,grantRevision:null,sessionDigest:null,validUntil:null,memberUntil:null});
 const revoke=revokeCheckin;
 const sameOwner=(a,b)=>a&&b&&a.childId===b.childId&&a.parentId===b.parentId&&a.stateVersion===b.stateVersion;
-export function createCombinedCheckin({repository,resolveStaff,resolveStudent,readOwner,readEligibility,secret,clock=Date.now,newId=randomUUID,newCode=()=>String(randomInt(100000000)).padStart(8,"0")}){
+export function createCombinedCheckin({repository,resolveStaff,resolveStudent,readOwner,readEligibility,secret,clock=Date.now,newId=randomUUID,newCode=()=>String(randomInt(1000000)).padStart(6,"0")}){
  if(typeof secret!=="string"||! /^[a-f0-9]{64}$/.test(secret))throw Error("CHECKIN_DISABLED");
  const mac=(purpose,...v)=>createHmac("sha256",Buffer.from(secret,"hex")).update(JSON.stringify([purpose,...v])).digest("hex");
  const codeDigest=(day,code)=>mac("code-v1",day,code);
@@ -28,7 +28,7 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
    const o=await readOwner(childId,b.parentId);if(o?.childId!==childId||o.parentId!==b.parentId||!await paid(s,o,now))return fail();
    const fresh=await staff(actor);if(fresh?.staffId!==a.staffId||fresh.version!==a.version||!sameOwner(o,await readOwner(childId,b.parentId)))return fail();
    const finalEligibility=await paid(s,o,clock()),at=clock();if(!inHour(b,at)||!finalEligibility||at>=finalEligibility.validUntil)return fail();
-   let plain,d;for(let n=0;n<50;n++){plain=newCode();if(!/^\d{8}$/.test(plain))return fail();d=codeDigest(b.day,plain);if(!codes(s).some(c=>c.day===b.day&&c.digest===d))break;plain=null;}
+   let plain,d;for(let n=0;n<50;n++){plain=newCode();if(!/^\d{6}$/.test(plain))return fail();d=codeDigest(b.day,plain);if(!codes(s).some(c=>c.day===b.day&&c.digest===d))break;plain=null;}
    if(!plain)return fail();
    const row={id:newId(),bookingId:b.bookingId,bookingRevision:b.revision,childId:b.childId,parentId:b.parentId,day:b.day,digest:d,issuedAt:at,expiresAt:Math.min(at+300000,b.endAt),attempts:0,status:"issued",claimId:null,issuerId:a.staffId,grantRevision:null,sessionDigest:null,validUntil:null,memberUntil:null};
    s.checkins=[...codes(s).map(c=>c.bookingId===b.bookingId?revoke(c):c),row];
@@ -69,7 +69,7 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
     const fresh=await student(actor),o=await readOwner(b.childId,b.parentId),e=o&&await paid(s,o,now);
     if(fresh?.childId!==a.childId||fresh.sessionDigest!==a.sessionDigest||!sameOwner(o,claim.owner)||!e)return fail();
     const at=clock();if(!inHour(b,at)||at>=c.expiresAt||at>=e.validUntil)return fail();
-    const correct=/^\d{8}$/.test(code)&&matches(codeDigest(c.day,code),c.digest);
+    const correct=/^\d{6}$/.test(code)&&matches(codeDigest(c.day,code),c.digest);
     let next={...c,claimId:null,status:c.attempts===3?"locked":"issued"};
     if(correct){
      const revision=newId(),audit=staffAudit(s);

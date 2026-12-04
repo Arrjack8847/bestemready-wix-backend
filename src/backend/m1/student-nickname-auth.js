@@ -175,7 +175,7 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
    }
    if(input?.action==="nickname-checkin-redeem"||input?.action==="nickname-checkin-status"){
     const redeem=input.action==="nickname-checkin-redeem";
-    if(redeem?(!exact(input,["action","bookingId","code"])||typeof input.bookingId!=="string"||typeof input.code!=="string"||!/^\d{8}$/.test(input.code)):!exact(input,["action"]))return reply(400,"INVALID_INPUT");
+    if(redeem?(!exact(input,["action","bookingId","code"])||typeof input.bookingId!=="string"||typeof input.code!=="string"||!/^\d{6}$/.test(input.code)):!exact(input,["action"]))return reply(400,"INVALID_INPUT");
     const found=await readSession(token);if(!found)return reply(401,"STUDENT_AUTH_REQUIRED");
     const {service}=checkinContext({db,clock,crypto:await membershipCryptoFor(),resolveStudent:async()=>{const s=await readSession(token);return s&&s.row.accountId===found.row.accountId?{childId:s.account.studentId,sessionToken:token}:null;}});
     if(redeem){const result=await service.redeem(null,{bookingId:input.bookingId,code:input.code});return result.ok?reply(200,"CHECKED_IN",{bookingId:result.bookingId,validUntil:result.validUntil}):reply(409,"CHECKIN_REFUSED");}
