@@ -103,3 +103,21 @@ test("CI3 uncertain issue write never generates a replacement automatically",asy
  assert.equal((await x.service.issue("staff",i)).ok,false);assert.equal(calls,1);
  assert.equal((await x.repo.read()).state.checkins.length,1);
 });
+
+test("CI4 claim conflict with code replacement never consumes the new code",async()=>{
+ const x=fixture(),i={bookingId:booking.bookingId,revision:booking.revision,childId};
+ const first=await x.service.issue("staff",i);assert.equal(first.ok,true);
+ const save=x.repo.compareAndSet;let replacement;
+ x.repo.compareAndSet=async(v,s)=>{
+  if(!replacement&&s.checkins.some(c=>c.status==="checking")){
+   x.repo.compareAndSet=save;
+   replacement=await x.service.issue("staff",i);assert.equal(replacement.ok,true);
+   return {status:"conflict"};
+  }
+  return save(v,s);
+ };
+ assert.equal((await x.service.redeem("student",{bookingId:i.bookingId,code:first.code})).ok,false);
+ const state=(await x.repo.read()).state;
+ assert.equal(state.checkins.find(c=>c.status==="issued").attempts,0);
+ assert.equal((await x.service.redeem("student",{bookingId:i.bookingId,code:replacement.code})).ok,true);
+});
