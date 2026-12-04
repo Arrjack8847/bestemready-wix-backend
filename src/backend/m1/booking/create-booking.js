@@ -20,7 +20,8 @@ export async function createParentBooking({input,db,crypto,clock,parentId,studen
  const key=hash([parentId,input.requestId]),fingerprint=hash(["book",studentId,null,null,input.day,input.hour,"robotics"]);
  async function owns(){
   if(await authority()!==parentId)return false;
-  const child=await db.get("Children",studentId),account=await db.get("M1StudentAccounts",accountId);
+  // Independent strong reads can run together; the surrounding authority checks remain unchanged.
+  const [child,account]=await Promise.all([db.get("Children",studentId),db.get("M1StudentAccounts",accountId)]);
   return child?.childId===studentId&&ref(child.parentId)===parentId&&child.accountStatus==="preview-test"&&account?.studentId===studentId&&account.accountStatus==="preview-test"&&await authority()===parentId;
  }
  async function replay(state){
