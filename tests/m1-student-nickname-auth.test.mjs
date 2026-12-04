@@ -389,12 +389,15 @@ test("CI-N10 full classroom lifecycle: real PIN booking, shared code, automatic 
  assert.equal(afterRecovery.checkins.length,beforeRecovery.checkins.length);
  assert.notEqual(afterRecovery.checkins.find(x=>x.bookingId===guestJoin.body.bookingId).sessionDigest,beforeRecovery.checkins.find(x=>x.bookingId===guestJoin.body.bookingId).sessionDigest);
  assert.equal((await call(guestAgain,start)).body.endsAt,firstLearning.body.endsAt);
+ const overview=await call(guestAgain,{action:"nickname-lab-overview"});assert.equal(overview.http,200);assert.equal(overview.body.status,"LAB_OVERVIEW");assert.equal(overview.body.endsAt,firstLearning.body.endsAt);
+ assert.equal((await call(guest,{action:"nickname-lab-overview"})).body.ok,false);
  assert.equal((await call(guest,level)).body.ok,false);
  assert.deepEqual((await call(guestAgain,join)).body,guestJoin.body);
  const guestBooking=afterRecovery.bookings.find(x=>x.bookingId===guestJoin.body.bookingId);
  assert.equal((await dispatchAdminLearning({...admin,input:{action:"end-learning",bookingId:guestBooking.bookingId,revision:guestBooking.revision}})).status,"LEARNING_ENDED");
  const guestThird=(await auth.dispatch(login("ClassroomGuest","628493"))).body;
  assert.equal((await call(guestThird,join)).body.status,"CLASSROOM_STAFF_REQUIRED");
+ const endedOverview=await call(guestAgain,{action:"nickname-lab-overview"});assert.equal(endedOverview.body.ok,false);
  assert.equal((await classroom({action:"classroom-close",sessionId:opened.session.id})).status,"CLASSROOM_CLOSED");
  for(const [index,s] of [a,b].entries()){
   assert.equal((await call(s,start)).body.status,"LEARNING_RUNNING");
