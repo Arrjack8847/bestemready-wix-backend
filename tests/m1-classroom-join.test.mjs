@@ -12,12 +12,13 @@ async function fixture(){
  const booking={bookingId:"booking-123456789",childId,parentId,activity:"robotics",day:"2026-12-04",startAt:start,endAt:end,bookingStatus:"booked",revision:"revision-123456789",createdAt:start-1000,updatedAt:start-1000};
  let state={scope:"combined-scheduling-preview-v1",commands:[],bookings:[booking],classroomSessions:[{id:"classroom-session-1",day:booking.day,startAt:start,endAt:end,openedAt:now,closedAt:null,staffId:"staff-preview-owner"}]};
  const repository={read:async()=>({version,state:structuredClone(state)}),compareAndSet:async(v,s)=>{commits++;if(mode==="conflict"){mode="";version++;return {status:"conflict"};}if(v!==version)return {status:"conflict"};validateSchedule(s);state=structuredClone(s);version++;return {status:mode==="unconfirmed"?"unconfirmed":"committed"};}};
- const issuer=createClassroomCodeEngine({repository,clock:()=>now,secret,newCode:()=>"012345",resolveStaff:async()=>({staffId:"staff-preview-owner",version:"v1",permissions:["schedule:attendance"]})});
+ let plain="012345";
+ const issuer=createClassroomCodeEngine({repository,clock:()=>now,secret,newCode:()=>plain,resolveStaff:async()=>({staffId:"staff-preview-owner",version:"v1",permissions:["schedule:attendance"]})});
  assert.equal((await issuer.issue(null,{sessionId:"classroom-session-1",expectedGeneration:0})).ok,true);commits=0;
  const common={repository,clock:()=>now,resolveStudent:async()=>actor,readOwner:async()=>({childId,parentId,accountId,stateVersion:"owner-v1"}),readEligibility:async()=>({membership:eligible?"active":"inactive",validUntil:end})};
  const e=createClassroomJoin({...common,secret,passSecret,newId:()=>("classroom-grant-id-"+(++serial)),rate:{reserve:async(kind)=>{if(kind==="payer")charges++;return true;}}});
  const legacy=createCombinedCheckin({...common,secret:passSecret,resolveStaff:async()=>null});
- return {e,legacy,commits:()=>commits,charges:()=>charges,state:()=>structuredClone(state),at:v=>now=v,mode:v=>mode=v,auth:v=>actor=v,eligible:v=>eligible=v,close:()=>{state.classroomSessions[0].closedAt=now;version++;}};
+ return {e,legacy,rotate:async()=>{plain="654321";return issuer.issue(null,{sessionId:"classroom-session-1",expectedGeneration:1});},commits:()=>commits,charges:()=>charges,state:()=>structuredClone(state),at:v=>now=v,mode:v=>mode=v,auth:v=>actor=v,eligible:v=>eligible=v,close:()=>{state.classroomSessions[0].closedAt=now;version++;}};
 }
 test("one scheduling commit records attendance, audit and legacy-compatible pass; no timer starts",async()=>{const f=await fixture(),r=await f.e.join("012345");assert.equal(r.status,"CHECKED_IN");assert.equal(f.commits(),1);assert.equal(f.state().bookings[0].bookingStatus,"attended");assert.equal(f.state().n5.length,1);assert.equal(f.state().checkins.length,1);assert.equal(f.state().learning,undefined);assert.equal((await f.legacy.verifyPass(null)).bookingId,r.bookingId);});
 test("wrong code and inactive membership cannot mutate attendance",async()=>{const f=await fixture();assert.equal((await f.e.join("123456")).status,"CLASSROOM_CODE_REFUSED");f.eligible(false);assert.equal((await f.e.join("012345")).status,"MEMBERSHIP_REQUIRED");assert.equal(f.commits(),0);assert.equal(f.state().bookings[0].bookingStatus,"booked");});
@@ -60,4 +61,14 @@ test("CI-N7 classroom pass authorizes real learning dispatcher, starts once and 
  actor={...actor,sessionToken:"b".repeat(43)};assert.equal((await studentLearning(args)).status,"CHECKIN_REQUIRED");
  actor={...actor,sessionToken:token};now=end;
  assert.equal((await studentLearning(args)).ok,false);assert.equal(writes,2);
+});
+
+test("CI-N8 replaced shared code cannot record attendance, current code still works",async()=>{
+ const f=await fixture();assert.equal((await f.rotate()).status,"CLASSROOM_CODE_ISSUED");const before=f.commits();
+ assert.equal((await f.e.join("012345")).status,"CLASSROOM_CODE_REFUSED");assert.equal(f.commits(),before);
+ assert.equal((await f.e.join("654321")).status,"CHECKED_IN");assert.equal(f.commits(),before+1);
+});
+test("CI-N8 closed or expired classroom never records new attendance",async()=>{
+ const f=await fixture();f.close();assert.equal((await f.e.join("012345")).status,"CLASSROOM_NOT_OPEN");assert.equal(f.commits(),0);
+ const g=await fixture();g.at(end);assert.equal((await g.e.join("012345")).status,"CLASSROOM_BOOKING_REQUIRED");assert.equal(g.commits(),0);
 });
