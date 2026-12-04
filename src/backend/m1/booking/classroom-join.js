@@ -2,7 +2,7 @@
 import {createHmac,randomUUID} from "node:crypto";
 import {activeClassroom} from "./classroom-session.js";
 import {classroomCodeMatches} from "./classroom-code.js";
-import {effectiveEligibility,digest} from "./automation-state.js";
+import {effectiveEligibility,digest,hasQueue,reservedOffers} from "./automation-state.js";
 import {isChildId} from "./contract.js";
 import {bookingConflict} from "./booking-rules.js";
 import {withinCentreHours} from "./centre-hours.js";
@@ -15,6 +15,13 @@ const fail=status=>({ok:false,status});
 const key=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
 const validActor=a=>a&&isChildId(a.childId)&&/^s1-[a-f0-9]{64}$/.test(a.accountId??"")&&typeof a.sessionToken==="string"&&/^[a-zA-Z0-9_-]{43}$/.test(a.sessionToken)&&typeof a.sessionVersion==="string"&&a.sessionVersion;
 const sameActor=(a,b)=>validActor(b)&&a.childId===b.childId&&a.accountId===b.accountId&&a.sessionToken===b.sessionToken&&a.sessionVersion===b.sessionVersion;
+// SC3: release only a seat actually needed for a valid walk-in, never by a periodic job.
+const RELEASE_GRACE_MS=15*60000;
+function releaseCandidate(s,r,now){
+ if(now<Math.max(r.startAt,r.openedAt)+RELEASE_GRACE_MS||hasQueue(s,{...r,activity:"robotics"})||reservedOffers(s,{...r,activity:"robotics"}))return null;
+ const protectedIds=new Set([...staffAudit(s).map(a=>a.bookingId),...codes(s).filter(c=>c.status!=="revoked").map(c=>c.bookingId),...learningRows(s).map(l=>l.bookingId)]);
+ return s.bookings.filter(b=>b.activity==="robotics"&&b.startAt===r.startAt&&b.endAt===r.endAt&&b.bookingStatus==="booked"&&!protectedIds.has(b.bookingId)).sort((a,b)=>a.createdAt-b.createdAt||a.bookingId.localeCompare(b.bookingId))[0]??null;
+}
 const current=(b,now)=>b.activity==="robotics"&&now>=b.startAt&&now<b.endAt&&["booked","attended"].includes(b.bookingStatus);
 export function createClassroomJoin({repository,resolveStudent,readOwner,readEligibility,rate,secret,passSecret,clock=Date.now,newId=randomUUID}){
  if(!key(secret)||!key(passSecret))throw Error("CLASSROOM_JOIN_DISABLED");
@@ -26,14 +33,25 @@ export function createClassroomJoin({repository,resolveStudent,readOwner,readEli
    const sessionDigest=mac("pass-session-v1",a.sessionToken);
    let charged=false,original,walkInId,walkInRevision;
    for(let retry=0;retry<8;retry++){
-    const snap=await repository.read(),s=snap.state,now=clock();
+    const snap=await repository.read(),now=clock();let s=snap.state;
     let b=s.bookings.find(x=>x.childId===a.childId&&current(x,now));
     const r=activeClassroom(s,now),walkIn=!b;
     if(walkIn){
      if(!r?.codeState)return fail("CLASSROOM_NOT_OPEN");
      const target={activity:"robotics",day:r.day,startAt:r.startAt,endAt:r.endAt};
      if(!canBookSlot(target,now,{walkIn:true})||!withinCentreHours(s,target))return fail("CLASSROOM_NOT_OPEN");
-     const conflict=bookingConflict(s,target,a.childId,now);if(conflict)return fail(conflict);
+     let conflict=bookingConflict(s,target,a.childId,now);
+     if(conflict==="SLOT_FULL"){
+      const candidate=releaseCandidate(s,r,now);
+      if(candidate){
+       const revision=newId(),row={...candidate,bookingStatus:"cancelled",revision,updatedAt:now};
+       const audit={key:digest(["classroom-reservation-release",r.id,candidate.bookingId]),fingerprint:digest([r.id,candidate.bookingId,revision]),bookingId:candidate.bookingId,childId:candidate.childId,actorId:r.staffId,kind:"reservation-released",at:now,revision,reason:"Unclaimed reservation released for walk-in after grace period"};
+       const proposed={...s,bookings:s.bookings.map(x=>x.bookingId===candidate.bookingId?row:x),n5:[...staffAudit(s),audit]};
+       conflict=bookingConflict(proposed,target,a.childId,now);
+       if(!conflict){s=proposed;}
+      }
+     }
+     if(conflict)return fail(conflict);
      const owner=await readOwner(a.childId,undefined);
      if(owner?.childId!==a.childId||!isChildId(owner.parentId)||owner.accountId!==a.accountId)return fail("CLASSROOM_BOOKING_REQUIRED");
      walkInId??=newId();walkInRevision??=newId();
@@ -64,7 +82,7 @@ export function createClassroomJoin({repository,resolveStudent,readOwner,readEli
     if(!sameActor(a,fresh))return fail("STUDENT_AUTH_REQUIRED");
     if(owner?.childId!==o.childId||owner.parentId!==o.parentId||owner.accountId!==o.accountId||owner.stateVersion!==o.stateVersion)return fail("CLASSROOM_CHANGED");
     const final=effectiveEligibility(s,owner,{deposit:"clear",...await readEligibility(owner)},clock()),at=clock();
-    if(final.membership!=="active"||final.validUntil!==e.validUntil||!current(b,at)||at>=final.validUntil)return fail("CLASSROOM_CHANGED");
+    if(final.membership!=="active"||final.validUntil!==e.validUntil||!current(b,at)||at>=final.validUntil||at<now)return fail("CLASSROOM_CHANGED");
     if(walkIn){
      if(final.deposit!=="clear")return fail("DEPOSIT_REQUIRED");
      if(final.validUntil<b.endAt)return fail("MEMBERSHIP_REQUIRED");
@@ -81,6 +99,7 @@ export function createClassroomJoin({repository,resolveStudent,readOwner,readEli
     const grantId=newId(),revision=newId(),validUntil=Math.min(b.endAt,final.validUntil);
     const row={id:grantId,bookingId:b.bookingId,bookingRevision:b.revision,childId:b.childId,parentId:b.parentId,day:b.day,digest:mac("classroom-pass-v1",grantId,r.id,b.bookingId),issuedAt:at,expiresAt:Math.min(at+300000,b.endAt),attempts:1,status:"redeemed",claimId:null,issuerId:r.staffId,grantRevision:revision,sessionDigest,validUntil,memberUntil:final.validUntil};
     const attended={...b,bookingStatus:"attended",revision,updatedAt:at};
+    // The release and replacement attendance are persisted together only after code verification.
     const next={...s,bookings:walkIn?[...s.bookings,attended]:s.bookings.map(x=>x.bookingId===b.bookingId?attended:x),n5:[...staffAudit(s),{key:digest(["classroom-checkin",grantId]),fingerprint:digest([r.id,b.bookingId,b.childId]),bookingId:b.bookingId,childId:b.childId,actorId:grantId,kind:"verified-check-in",at,revision,reason:""}],checkins:[...codes(s).map(x=>x.bookingId===b.bookingId?revokeCheckin(x):x),row]};
     const saved=await repository.compareAndSet(snap.version,next);
     if(saved.status==="conflict")continue;
