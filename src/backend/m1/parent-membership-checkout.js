@@ -70,6 +70,16 @@ export function createSandboxCheckoutSearch({apiKey,request}){
   return matches[0].id;
  };
 }
+// PAY5.2: immutable sandbox receipt from the verified enrollment and authenticated provider evidence.
+export function initialPaymentReceipt(record,observation){
+ const e=validateEnrollmentPayment(record,observation);
+ if(!e.ok||record.status!=="verified"||record.paymentId!==e.paymentId||!/^p5-[a-f0-9]{32}$/.test(record.reference)||!Number.isSafeInteger(record.verifiedAt)||record.verifiedAt<0)throw Error("RECEIPT_EVIDENCE_REQUIRED");
+ const payment=observation.provider.payments[0];
+ const method=typeof payment.payment_type==="string"&&/^[a-zA-Z0-9_-]{1,64}$/.test(payment.payment_type)?payment.payment_type:null;
+ // Provider may omit a timezone. Preserve its reported timestamp without inventing one.
+ const reported=typeof payment.created_at==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})?$/.test(payment.created_at)&&Number.isFinite(Date.parse(payment.created_at))?payment.created_at:null;
+ return {schema:"bsr-initial-receipt-v1",receiptNumber:"BSR-SBX-"+record.reference.slice(3).toUpperCase(),environment:"sandbox",description:"Initial Robotics membership",amountMinor:36000,currency:"MYR",status:"paid",reference:record.reference,providerId:record.providerId,paymentId:record.paymentId,paymentMethod:method,providerReportedCreatedAt:reported,verifiedAt:record.verifiedAt};
+}
 export async function dispatchParentCheckout({input,token="",db,crypto,clock,providerFor,lookupFor,recoverySearchFor,studentCryptoFor,depositProviderFor}){
  try{
   const availability=input?.action==="parent-booking-availability";
@@ -200,9 +210,21 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    if(!claim)await db.insert(C,claimKey,encode(binding));
    const confirmed=await db.get(C,claimKey);
    if(confirmed?.environment!=="sandbox-qa"||typeof confirmed.stateVersion!=="string"||Object.entries(binding).some(([k,v])=>JSON.parse(confirmed.stateJson)[k]!==v))return reply(409,"PAYMENT_REVIEW_REQUIRED");
-   if(p.status==="verified")return enrollment?await enrollPaidNickname({input,payment:p,db,crypto,clock,authority,studentCryptoFor}):details?await savePaidStudentDetails({input,payment:p,db,crypto,clock,authority}):await present(old);
+   if(p.status==="verified"){
+    // Backfill legacy verified records on an authenticated recheck; a receipt
+    // storage failure must not revoke payment or prevent student registration.
+    if(p.receipt===undefined){
+     try{
+      const receipt=initialPaymentReceipt(p,observation);
+      await db.replaceIfVersion(C,key,old.stateVersion,encode({...p,receipt}));
+     }catch{console.warn("M1_RECEIPT_BACKFILL_UNCONFIRMED");}
+    }
+    return enrollment?await enrollPaidNickname({input,payment:p,db,crypto,clock,authority,studentCryptoFor}):details?await savePaidStudentDetails({input,payment:p,db,crypto,clock,authority}):await present(old);
+   }
    const {terminalProof:discardedProof,...verifiedBase}=p;
-   const next=encode({...verifiedBase,status:"verified",paymentId:evidence.paymentId,verifiedAt:clock.now()});
+   const verified={...verifiedBase,status:"verified",paymentId:evidence.paymentId,verifiedAt:clock.now()};
+   // Receipt is committed atomically with the verified payment; no extra collection.
+   const next=encode({...verified,receipt:initialPaymentReceipt(verified,observation)});
    const won=await db.replaceIfVersion(C,key,old.stateVersion,next);
    const fresh=await db.get(C,key),record=decode(fresh);
    if(record?.status!=="verified"||record.paymentId!==evidence.paymentId||record.providerId!==p.providerId||record.reference!==p.reference||(won===true&&fresh.stateVersion!==next.stateVersion))return reply(409,"RECONCILIATION_REQUIRED");

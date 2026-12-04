@@ -295,3 +295,27 @@ test("Sandbox checkout URL validation works without a runtime URL constructor an
 });
 
  test("PAY3 accepts exact alternate sandbox origin and rejects unsafe lookalikes",async()=>{const {sandboxCheckoutUrl,sandboxCheckoutUrlFinding}=await import("../src/backend/m1/parent-membership-checkout.js");const good="https://checkout.sandbox.hit-pay.com/payment-request/@merchant/974ee233-bc3e-4aac-a212-15af0d155133/checkout";assert.equal(sandboxCheckoutUrl(good),true);assert.equal(sandboxCheckoutUrlFinding(good),"URL_ACCEPTED");for(const bad of ["https://checkout.hit-pay.com/payment-request/@merchant/974ee233-bc3e-4aac-a212-15af0d155133/checkout","http://checkout.sandbox.hit-pay.com/payment-request/@merchant/974ee233-bc3e-4aac-a212-15af0d155133/checkout","https://checkout.sandbox.hit-pay.com.evil.test/payment-request/@merchant/974ee233-bc3e-4aac-a212-15af0d155133/checkout","https://checkout.sandbox.hit-pay.com@evil.test/payment-request/@merchant/974ee233-bc3e-4aac-a212-15af0d155133/checkout","https://checkout.sandbox.hit-pay.com:443/payment-request/@merchant/974ee233-bc3e-4aac-a212-15af0d155133/checkout","https://checkout.sandbox.hit-pay.com/payment-request/../974ee233-bc3e-4aac-a212-15af0d155133/checkout","https://checkout.sandbox.hit-pay.com/payment-request/%2e%2e/974ee233-bc3e-4aac-a212-15af0d155133/checkout","https://checkout.sandbox.hit-pay.com/other/@merchant/974ee233-bc3e-4aac-a212-15af0d155133/checkout","https://checkout.sandbox.hit-pay.com/payment-request/@merchant/974ee233-bc3e-4aac-a212-15af0d155133/checkout\n"])assert.equal(sandboxCheckoutUrl(bad),false);});
+
+test("PAY5.2 receipt generated once from authenticated settlement, stable on replay and legacy backfill",async()=>{
+ const f=setup();let reference,posts=0,paid=false;
+ const providerFor=async()=>async x=>{reference=x;posts++;return {providerId:"test-1",checkoutUrl:url};};
+ const lookupFor=async()=>async()=>paid?evidence(reference,{payments:[{id:"payment-1",amount:"360.00",currency:"myr",status:"succeeded",refunded_amount:"0.00",payment_type:"touch_n_go",created_at:"2023-11-14T22:13:20Z"}]}):evidence(reference,{status:"pending",payments:[]});
+ const call=(input,extra={})=>dispatchParentCheckout({...f,input,providerFor,lookupFor,...extra});
+ const state=()=>[...f.rows].find(([k,v])=>k.startsWith("SandboxBillingState/p5-")&&JSON.parse(v.stateJson).scope==="m1-p5-parent-enrollment-v1");
+ await call(input);assert.equal((await call(verification)).body.status,"PAYMENT_PENDING");assert.equal(JSON.parse(state()[1].stateJson).receipt,undefined);
+ paid=true;assert.equal((await call(verification,{token:""})).http,401);
+ const result=await Promise.all([call(verification),call(verification)]);assert.ok(result.every(r=>r.body.status==="PAYMENT_VERIFIED"));
+ const [key,row]=state(),verified=JSON.parse(row.stateJson),receipt=verified.receipt;
+ assert.deepEqual(receipt,{schema:"bsr-initial-receipt-v1",receiptNumber:"BSR-SBX-"+reference.slice(3).toUpperCase(),environment:"sandbox",description:"Initial Robotics membership",amountMinor:36000,currency:"MYR",status:"paid",reference,providerId:"test-1",paymentId:"payment-1",paymentMethod:"touch_n_go",providerReportedCreatedAt:"2023-11-14T22:13:20Z",verifiedAt:verified.verifiedAt});
+ assert.equal(posts,1);await call(verification);assert.deepEqual(state()[1],row);
+ const {receipt:removed,...legacy}=verified;f.rows.set(key,{...row,stateJson:JSON.stringify(legacy)});
+ assert.equal((await call(verification)).body.status,"PAYMENT_VERIFIED");assert.deepEqual(JSON.parse(state()[1].stateJson).receipt,receipt);assert.equal(posts,1);
+ assert.equal(result[0].body.receipt,undefined);
+});
+test("PAY5.2 optional provider metadata stays unknown, and invalid settlement cannot produce a receipt",async()=>{
+ const {initialPaymentReceipt}=await import("../src/backend/m1/parent-membership-checkout.js");
+ const reference="p5-"+"a".repeat(32),record={status:"verified",providerId:"test-1",reference,paymentId:"payment-1",verifiedAt:1700000000000};
+ const receipt=initialPaymentReceipt(record,evidence(reference));assert.equal(receipt.paymentMethod,null);assert.equal(receipt.providerReportedCreatedAt,null);
+ assert.throws(()=>initialPaymentReceipt(record,evidence(reference,{status:"pending"})));
+ assert.throws(()=>initialPaymentReceipt({...record,paymentId:"different"},evidence(reference)));
+});
