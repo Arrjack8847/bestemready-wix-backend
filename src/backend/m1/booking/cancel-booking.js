@@ -15,7 +15,7 @@ export async function cancelParentBooking({input,db,clock,parentId,studentId,acc
  const key=hash([parentId,input.requestId]),fingerprint=hash(["cancel",studentId,input.bookingId,input.revision,null,null,null]);
  async function owns(){
   if(await authority()!==parentId)return false;
-  const child=await db.get("Children",studentId),account=await db.get("M1StudentAccounts",accountId);
+  const [child,account]=await Promise.all([db.get("Children",studentId),db.get("M1StudentAccounts",accountId)]);
   return child?.childId===studentId&&ref(child.parentId)===parentId&&child.accountStatus==="preview-test"&&account?.studentId===studentId&&account.accountStatus==="preview-test"&&await authority()===parentId;
  }
  const find=s=>s.bookings.find(b=>b.bookingId===input.bookingId&&b.childId===studentId&&b.parentId===parentId&&b.activity==="robotics");
