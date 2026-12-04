@@ -1,0 +1,3 @@
+# CI-N5 admin classroom controls
+
+Private QA admin overview endpoint accepts classroom-status/open/issue/close. Existing admin session and attendance permission required. Status projects current MYT robotics slot, a digest-free classroom summary, and the slot's attendance roster. Student name comes only from the matching child record; no email, PIN, code, or digest is returned by status. Issue returns plaintext only to authorized issuer after a confirmed commit. Closing prevents new joins, not existing learning access. No change to individual/manual fallback. The React dashboard polls status, hides a stale or replaced code, and uses the existing local admin proxy. No student UI activation in this phase.
