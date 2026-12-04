@@ -29,9 +29,13 @@ export function projectLevelProgress(progress,{verifiedFinalLevels=[]}={}){
 export async function readLevelProgress({db,resolveStudent}){
  try{
   const actor=await resolveStudent();if(actor?.role!=="student"||actor.environment!=="private-preview"||!/^qa-j2-[a-f0-9]{64}$/.test(actor.studentId??""))return {ok:false,status:"STUDENT_AUTH_REQUIRED"};
-  const id="m1-"+actor.studentId+"-robot",row=await db.get(PROGRESS_COLLECTION,id),progress=view(row,actor.studentId,"robot"),finals=await readFinalLedger(db,actor.studentId),fresh=await db.get(PROGRESS_COLLECTION,id),again=await resolveStudent();
+  const id="m1-"+actor.studentId+"-robot";
+  const [row,finals]=await Promise.all([db.get(PROGRESS_COLLECTION,id),readFinalLedger(db,actor.studentId)]);
+  const progress=view(row,actor.studentId,"robot");
+  const [fresh,finalsAgain]=await Promise.all([db.get(PROGRESS_COLLECTION,id),readFinalLedger(db,actor.studentId)]);
+  const again=await resolveStudent();
   if(again?.studentId!==actor.studentId||again.role!==actor.role||again.environment!==actor.environment)return {ok:false,status:"STUDENT_AUTH_REQUIRED"};
-  if((await readFinalLedger(db,actor.studentId)).version!==finals.version||(row?.stateVersion??null)!==(fresh?.stateVersion??null)||JSON.stringify(view(fresh,actor.studentId,"robot"))!==JSON.stringify(progress))return {ok:false,status:"PROGRESSION_CHANGED"};
+  if(JSON.stringify(finalsAgain)!==JSON.stringify(finals)||(row?.stateVersion??null)!==(fresh?.stateVersion??null)||JSON.stringify(view(fresh,actor.studentId,"robot"))!==JSON.stringify(progress))return {ok:false,status:"PROGRESSION_CHANGED"};
   return {ok:true,status:"LEVEL_PROGRESS",progression:projectLevelProgress(progress,{verifiedFinalLevels:finalPasses(finals)})};
  }catch{return {ok:false,status:"PROGRESSION_UNAVAILABLE"};}
 }

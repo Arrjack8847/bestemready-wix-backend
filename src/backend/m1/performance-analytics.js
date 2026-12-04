@@ -33,7 +33,11 @@ export function projectAnalytics(p,finals,practical,now){
  return {observedAt:now,currentLevel:levelProgress.currentLevel,completedLevels:levelProgress.levels.filter(x=>x.status==="completed").length,learning:{completed:p.completedLessonIds.length,total:p.totalLessons},building:{completed:p.completedProjectIds.length,total:p.totalProjects},undatedCompletions:p.completedLessonIds.length+p.completedProjectIds.length-Object.keys(p.completionTimes).length,quiz:quizSummary,practical:practicalSummary,final:{gradedAttempts:f.length,passedLevels:finalPasses(finals).length,pending:finals.attempts.filter(x=>x.status==="submitted").length},levels,trend,quizReview,recentResults};
 }
 export async function snapshot(db,id,clock,project=projectAnalytics){
- const k="m1-"+id+"-robot",row=await db.get(PROGRESS_COLLECTION,k),p=view(row,id,"robot"),f=await readFinalLedger(db,id),g=await readPractical(db,id),now=clock.now();
+ const k="m1-"+id+"-robot";
+ // These three independently keyed records belong to the same authorized student.
+ // Complete the first round before starting the fresh consistency round.
+ const [row,f,g]=await Promise.all([db.get(PROGRESS_COLLECTION,k),readFinalLedger(db,id),readPractical(db,id)]);
+ const p=view(row,id,"robot"),now=clock.now();
  const [fresh,ff,gg]=await Promise.all([db.get(PROGRESS_COLLECTION,k),readFinalLedger(db,id),readPractical(db,id)]);
  if(JSON.stringify(row)!==JSON.stringify(fresh)||JSON.stringify(f)!==JSON.stringify(ff)||JSON.stringify(g)!==JSON.stringify(gg))return null;
  return project(p,f,g,now);
