@@ -121,3 +121,33 @@ test("CI4 claim conflict with code replacement never consumes the new code",asyn
  assert.equal(state.checkins.find(c=>c.status==="issued").attempts,0);
  assert.equal((await x.service.redeem("student",{bookingId:i.bookingId,code:replacement.code})).ok,true);
 });
+
+async function ci5ManualAttendance(x){
+ const snap=await x.repo.read(),revision="manual-revision-00001",at=start+60000;
+ const b={...snap.state.bookings[0],bookingStatus:"attended",revision,updatedAt:at};
+ await x.repo.compareAndSet(snap.version,{...snap.state,bookings:[b],n5:[{key:"a".repeat(64),fingerprint:"b".repeat(64),bookingId:b.bookingId,childId,actorId:"fixture-staff-0001",kind:"manual-attendance",at,revision,reason:"Staff verified arrival"}]});
+ return b;
+}
+test("CI5 manual attendance grants one session without a code or duplicate attendance",async()=>{
+ const x=fixture(),b=await ci5ManualAttendance(x);
+ const r=await x.service.claimManual("student",{bookingId:b.bookingId});assert.equal(r.ok,true);
+ assert.equal((await x.service.verifyPass("student")).bookingId,b.bookingId);
+ assert.equal(await x.service.verifyPass("other-session"),null);
+ assert.equal((await x.service.claimManual("other-session",{bookingId:b.bookingId})).ok,false);
+ const s=(await x.repo.read()).state;assert.equal(s.n5.length,1);assert.equal(s.checkins.length,1);assert.equal(s.learning,undefined);
+});
+test("CI5 manual claim requires confirmed attendance, matching student and active membership",async()=>{
+ const x=fixture(),i={bookingId:booking.bookingId};
+ assert.equal((await x.service.claimManual("student",i)).ok,false);
+ await ci5ManualAttendance(x);
+ assert.equal((await x.service.claimManual("other-child",i)).ok,false);
+ x.setPaid(false);assert.equal((await x.service.claimManual("student",i)).ok,false);
+ assert.equal((await x.repo.read()).state.checkins,undefined);
+});
+test("CI5 concurrent manual claims bind only one session and revocation cannot silently regrant",async()=>{
+ const x=fixture(),b=await ci5ManualAttendance(x),i={bookingId:b.bookingId};
+ const results=await Promise.all([x.service.claimManual("student",i),x.service.claimManual("other-session",i)]);
+ assert.equal(results.filter(r=>r.ok).length,1);
+ x.setPaid(false);await x.service.verifyPass(results[0].ok?"student":"other-session");
+ x.setPaid(true);assert.equal((await x.service.claimManual("student",i)).ok,false);assert.equal((await x.service.claimManual("other-session",i)).ok,false);
+});
