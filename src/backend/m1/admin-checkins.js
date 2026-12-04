@@ -22,7 +22,9 @@ export function checkinContext({db,clock,crypto,resolveStaff=async()=>null,resol
    db.get("Children",childId),
    db.get("SandboxBillingState","membership-m1-"+crypto.identityDigest("m1-initial-membership-v1",childId))
   ]);
-  if(c?.childId!==childId||ref(c.parentId)!==parentId||c.accountStatus!=="preview-test"||typeof c.stateVersion!=="string"||!g||g.environment!=="sandbox-qa")return null;
+  // SC2: resolve the parent from the authoritative child record for walk-ins.
+  if(parentId===undefined)parentId=ref(c?.parentId);
+  if(!/^qa-j2-[a-f0-9]{64}$/.test(parentId??"")||c?.childId!==childId||ref(c.parentId)!==parentId||c.accountStatus!=="preview-test"||typeof c.stateVersion!=="string"||!g||g.environment!=="sandbox-qa")return null;
   const m=JSON.parse(g.stateJson);if(m.parentId!==parentId||m.studentId!==childId||!/^s1-[a-f0-9]{64}$/.test(m.accountId??""))return null;
   const a=await db.get("M1StudentAccounts",m.accountId);
   if(a?.studentId!==childId||a.accountStatus!=="preview-test"||typeof a.stateVersion!=="string")return null;
