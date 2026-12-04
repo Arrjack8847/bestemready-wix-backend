@@ -138,3 +138,30 @@ test("A12 linked parent reset rotates credential version, revokes old sessions a
  assert.deepEqual(f.rows.get(progressKey),progress);assert.equal(f.rows.get("M1StudentAccounts/"+accountId).registeredAt,a.registeredAt);assert.equal(JSON.stringify([...f.rows].filter(([k])=>k.startsWith("SandboxBillingState/a12-"))).includes(newPin),false);
  const status=await admin({action:"pin-recovery-status",accountId});assert.equal(status.recovery.status,"completed");f.rows.delete("PrivacyConsents/"+parentId+"-consent");assert.equal((await admin(approve)).status,"FAMILY_LINK_REQUIRED");
 });
+
+ test("LA6 exact deadline closes course and progress writes without deleting saved work",async()=>{
+ const f=setup();f.time.value=Date.parse("2026-12-04T10:10:00+08:00");await registerStudent({...f,input:registration("SessionStudent","394827")});grantTestMembership(f);
+ const auth=realNicknameIdentity(f),a=(await auth.dispatch(login("SessionStudent","394827"))).body,studentId=a.student.id,parentId="qa-j2-"+"a".repeat(64),bookingId="booking-fixture-0001",revision="revision-fixture-001";
+ f.rows.set("Children/"+studentId,{childId:studentId,parentId,accountStatus:"preview-test",stateVersion:"a".repeat(32)});
+ const startAt=Date.parse("2026-12-04T10:00:00+08:00"),endAt=startAt+3600000,repo=createSchedulingRepository({db:f.db,clock:f.clock.now});
+ const b={bookingId,revision,childId:studentId,parentId,day:"2026-12-04",activity:"robotics",startAt,endAt,bookingStatus:"booked",createdAt:startAt-1000,updatedAt:startAt-1000};
+ assert.equal((await repo.compareAndSet(null,{scope:"combined-scheduling-preview-v1",bookings:[b],commands:[]})).status,"committed");
+ const token=a.studentToken,cmd={action:"nickname-course-select",course:"robot"},staff={staffId:"staff-preview-owner",version:"v",permissions:["schedule:attendance"]},admin={...f,resolveStaff:async()=>staff};
+ assert.equal((await auth.dispatch(cmd,token)).body.status,"LEARNING_SESSION_REQUIRED");
+ assert.equal((await dispatchAdminLearning({...admin,input:{action:"authorize-learning",bookingId,revision}})).status,"CHECKIN_REQUIRED");
+ const issued=await dispatchAdminCheckins({...admin,input:{action:"issue-checkin",bookingId,revision}});assert.equal(issued.status,"ISSUED");
+ assert.equal((await auth.dispatch({action:"nickname-checkin-redeem",bookingId,code:issued.code},token)).body.status,"CHECKED_IN");
+ let current=(await repo.read()).state.bookings[0].revision;
+ assert.equal((await dispatchAdminLearning({...admin,input:{action:"authorize-learning",bookingId,revision:current}})).status,"LEARNING_AUTHORIZED");
+ assert.equal((await auth.dispatch(cmd,token)).body.status,"LEARNING_SESSION_REQUIRED");
+ assert.equal((await auth.dispatch({action:"nickname-learning-status"},token)).body.status,"LEARNING_READY");
+ const running=await auth.dispatch({action:"nickname-learning-start"},token);assert.equal(running.body.endsAt,endAt);
+ assert.equal((await auth.dispatch(cmd,token)).http,200);
+ const finish={action:"nickname-progress-save",course:"robot",event:{kind:"finish",mode:"learning",projectId:"funny-cat"}};
+ assert.equal((await auth.dispatch(finish,token)).http,200);
+ f.time.value=endAt-1;assert.equal((await auth.dispatch({action:"nickname-project-access",target:{kind:"level",level:1}},token)).http,200);
+ f.time.value=endAt;
+ for(const input of [cmd,finish,{action:"nickname-project-access",target:{kind:"level",level:1}}])assert.equal((await auth.dispatch(input,token)).body.status,"LEARNING_SESSION_REQUIRED");
+ assert.equal((await auth.dispatch({action:"nickname-learning-start"},token)).body.ok,false);
+ const saved=await auth.dispatch({action:"nickname-progress-read"},token);assert.equal(saved.http,200);assert.ok(saved.body.courses[0].completedLessonIds.includes("funny-cat"));
+ });

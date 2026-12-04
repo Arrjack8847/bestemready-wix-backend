@@ -68,14 +68,16 @@ export async function studentLearning({db,clock,crypto,resolveStudent,start=fals
   if(!again||again.bookingId!==pass.bookingId||again.revision!==pass.revision||again.validUntil!==pass.validUntil||at>=pass.validUntil)return fail("CHECKIN_REQUIRED");
   if(!start||r.startedAt!==null){
    if((await repository.read()).version!==snap.version)continue;
-   const v=projection(r,b,c,at,s);if(v.status==="expired")return fail("LEARNING_EXPIRED");
-   return {ok:true,status:v.status==="running"?"LEARNING_RUNNING":"LEARNING_READY",observedAt:at,endsAt:v.endsAt};
+   const observedAt=clock.now();if(observedAt>=pass.validUntil)return fail("LEARNING_EXPIRED");
+   const v=projection(r,b,c,observedAt,s);if(v.status==="expired")return fail("LEARNING_EXPIRED");
+   return {ok:true,status:v.status==="running"?"LEARNING_RUNNING":"LEARNING_READY",observedAt,endsAt:v.endsAt};
   }
   const endsAt=Math.min(at+3600000,pass.validUntil,b.endAt);
   if(endsAt<=at)return fail("LEARNING_EXPIRED");
   const saved=await repository.compareAndSet(snap.version,{...s,learning:learningRows(s).map(x=>x.bookingId===b.bookingId?{...x,startedAt:at,endsAt}:x)});
   if(saved.status==="conflict")continue;if(saved.status!=="committed")return fail("COMMIT_UNCONFIRMED");
-  return {ok:true,status:"LEARNING_RUNNING",observedAt:at,endsAt};
+  const observedAt=clock.now();if(observedAt>=endsAt)return fail("LEARNING_EXPIRED");
+  return {ok:true,status:"LEARNING_RUNNING",observedAt,endsAt};
  }
  return fail("LEARNING_CHANGED");
  }catch{return fail("LEARNING_UNAVAILABLE");}
