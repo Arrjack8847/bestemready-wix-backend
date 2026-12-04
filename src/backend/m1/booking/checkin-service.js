@@ -152,7 +152,8 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
   }catch{return fail("MANUAL_INTERNAL_EXCEPTION");}
   return fail("MANUAL_CONFLICT_RETRY_EXHAUSTED");
  }
- async function verifyPass(actor){
+ // LS9.3: expose the already verified scheduling snapshot to the internal learning service only.
+ async function verifyPass(actor,includeSnapshot=false){
   try{
    const a=await student(actor);if(!a)return null;
    const snap=await repository.read(),s=snap.state,now=clock(),b=s.bookings.find(x=>x.childId===a.childId&&x.bookingStatus==="attended"&&(inHour(x,now)||extensionFor(s,x)?.endsAt>now&&now>=x.startAt&&x.day===businessDay(now)));
@@ -168,8 +169,9 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
    }
    const fresh=await student(actor);
    if(fresh?.childId!==a.childId||fresh.sessionDigest!==a.sessionDigest||!sameOwner(o,await readOwner(b.childId,b.parentId))||(await repository.read()).version!==snap.version||clock()>=until)return null;
-   return {bookingId:b.bookingId,revision:b.revision,validUntil:until};
+   const pass={bookingId:b.bookingId,revision:b.revision,validUntil:until};
+   return includeSnapshot?{pass,snapshot:snap}:pass;
   }catch{return null;}
  }
- return {issue,redeem,claimManual,verifyPass};
+ return {issue,redeem,claimManual,verifyPass,verifyLearningPass:actor=>verifyPass(actor,true)};
 }
