@@ -186,3 +186,24 @@ test("Direct student booking: PIN session creates, retries, moves and cancels on
  assert.equal((await auth.dispatch(cancel,a.studentToken)).body.booking.bookingStatus,"cancelled");
  await auth.dispatch({action:"nickname-logout"},a.studentToken);assert.equal((await auth.dispatch(cmd,a.studentToken)).http,401);
 });
+
+test("PF2 nickname progress reuses initial verified profile and rechecks full session after reads",async()=>{
+ const f=setup();await registerStudent({...f,input:registration("SpeedStudent","394827")});
+ const auth=createNicknameIdentity(f),a=(await auth.dispatch(login("SpeedStudent","394827"))).body;
+ const get=f.db.get,reads=[];f.db.get=async(c,id)=>{reads.push(c);return get(c,id);};
+ const input={action:"nickname-progress-read"},r=await auth.dispatch(input,a.studentToken);
+ assert.equal(r.http,200);assert.equal(r.body.student.name,"SpeedStudent");
+ assert.equal(reads.filter(c=>c==="M1StudentSessions").length,4);
+ assert.equal(reads.filter(c=>c==="M1StudentAccounts").length,4);
+ assert.equal(reads.filter(c=>c==="M1StudentProgress").length,2);
+ assert.equal(reads.length,10);
+ let revoked=false;f.db.get=async(c,id)=>{if(c==="M1StudentProgress"&&!revoked){revoked=true;await auth.revoke(a.studentToken);}return get(c,id);};
+ const denied=await auth.dispatch(input,a.studentToken);assert.equal(denied.http,401);assert.equal(denied.body.student,undefined);
+});
+test("PF2 profile change during progress read cannot return stale identity",async()=>{
+ const f=setup();await registerStudent({...f,input:registration("SpeedStudent","394827")});
+ const auth=createNicknameIdentity(f),a=(await auth.dispatch(login("SpeedStudent","394827"))).body;
+ const get=f.db.get;let changed=false;
+ f.db.get=async(c,id)=>{if(c==="M1StudentProgress"&&!changed){changed=true;const k=[...f.rows.keys()].find(k=>k.startsWith("M1StudentAccounts/"));f.rows.set(k,{...f.rows.get(k),stateVersion:f.crypto.newVersion()});}return get(c,id);};
+ const r=await auth.dispatch({action:"nickname-progress-read"},a.studentToken);assert.equal(r.http,401);assert.equal(r.body.student,undefined);
+});

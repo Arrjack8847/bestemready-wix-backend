@@ -173,8 +173,19 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
    }
    if(input?.action==="nickname-progress-read"&&exact(input,["action"])){
     // The nickname session, not a caller-supplied student ID or legacy family record, owns this read.
-    const resolveProfile=async id=>{const found=await readSession(token);return found?.account.studentId===id?{id,name:found.account.nickname}:null;};
-    const result=await readStudentProgress({db,resolveStudent,resolveProfile});
+    // The first validated session already owns the nickname profile. Reuse only
+    // that request-local observation; still perform a full fresh session read
+    // after progress I/O and reject any changed identity/version.
+    let initial=null;
+    const resolveProgressActor=async()=>{
+     const found=await readSession(token);if(!found)return null;
+     const observed={session:sessionFieldsOnly(found.row),id:found.account.studentId,name:found.account.nickname,version:found.account.stateVersion,pinHash:found.account.pinHash};
+     if(initial===null)initial=observed;
+     else if(!sameSession(initial.session,observed.session)||initial.id!==observed.id||initial.name!==observed.name||initial.version!==observed.version||initial.pinHash!==observed.pinHash)return null;
+     return {role:"student",environment:"private-preview",studentId:observed.id};
+    };
+    const resolveProfile=async id=>initial?.id===id?{id,name:initial.name}:null;
+    const result=await readStudentProgress({db,resolveStudent:resolveProgressActor,resolveProfile});
     return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:503,body:result};
    }
    if(input?.action==="nickname-checkin-redeem"||input?.action==="nickname-checkin-status"){

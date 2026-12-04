@@ -22,10 +22,12 @@ export function resolveOverviewStaff({enabled,roster,key}){
 }
 export async function readAdminOverview({db,clock,resolveStaff}){
  const first=await resolveStaff();if(!first)return {ok:false,status:"ADMIN_ACCESS_REQUIRED"};
- const repository=createSchedulingRepository({db,clock:clock.now}),snap=await repository.read();
- const students=await db.countPreviewStudents();
+ const repository=createSchedulingRepository({db,clock:clock.now});
+ const [snap,students]=await Promise.all([repository.read(),db.countPreviewStudents()]);
  if(!Number.isSafeInteger(students)||students<0)throw Error("COUNT_UNCONFIRMED");
- const again=await db.countPreviewStudents(),fresh=await repository.read(),actor=await resolveStaff();
+ // Both first observations must finish before either confirmation begins.
+ const [again,fresh]=await Promise.all([db.countPreviewStudents(),repository.read()]);
+ const actor=await resolveStaff();
  if(!actor||actor.staffId!==first.staffId||actor.version!==first.version)return {ok:false,status:"ADMIN_ACCESS_REQUIRED"};
  if(again!==students||snap.version!==fresh.version||JSON.stringify(snap.state)!==JSON.stringify(fresh.state))return {ok:false,status:"OVERVIEW_CHANGED"};
  const now=clock.now();if(!Number.isSafeInteger(now)||now<=0)throw Error("INVALID_CLOCK");
