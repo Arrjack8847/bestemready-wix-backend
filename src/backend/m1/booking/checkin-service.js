@@ -5,6 +5,8 @@ import {isChildId} from "./contract.js";
 import {effectiveEligibility,digest} from "./automation-state.js";
 import {staffAudit} from "./staff-state.js";
 import {codes} from "./checkin-state.js";
+import {learningRows} from "./learning-state.js";
+const transferable=(s,b,now)=>{const r=learningRows(s).find(x=>x.bookingId===b?.bookingId);return !r||r.endedAt===null&&(r.endsAt===null||now<r.endsAt);};
 const fail=()=>({ok:false,status:"REFUSED"});
 const validId=x=>typeof x==="string"&&/^[a-zA-Z0-9_-]{16,128}$/.test(x);
 const matches=(a,b)=>typeof a==="string"&&typeof b==="string"&&/^[a-f0-9]{64}$/.test(a)&&/^[a-f0-9]{64}$/.test(b)&&timingSafeEqual(Buffer.from(a,"hex"),Buffer.from(b,"hex"));
@@ -24,10 +26,10 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
   try{for(let retry=0;retry<8;retry++){
    const a=await staff(actor);if(!a)return fail();
    const snap=await repository.read(),s=structuredClone(snap.state),now=clock(),b=s.bookings.find(x=>x.bookingId===bookingId&&x.childId===childId&&x.revision===revision);
-   if(!inHour(b,now)||extensionFor(s,b)||codes(s).filter(c=>c.bookingId===b.bookingId).length>=10)return fail();
+   if(!inHour(b,now)||!transferable(s,b,now)||extensionFor(s,b)||codes(s).filter(c=>c.bookingId===b.bookingId).length>=10)return fail();
    const o=await readOwner(childId,b.parentId);if(o?.childId!==childId||o.parentId!==b.parentId||!await paid(s,o,now))return fail();
    const fresh=await staff(actor);if(fresh?.staffId!==a.staffId||fresh.version!==a.version||!sameOwner(o,await readOwner(childId,b.parentId)))return fail();
-   const finalEligibility=await paid(s,o,clock()),at=clock();if(!inHour(b,at)||!finalEligibility||at>=finalEligibility.validUntil)return fail();
+   const finalEligibility=await paid(s,o,clock()),at=clock();if(!inHour(b,at)||!transferable(s,b,at)||!finalEligibility||at>=finalEligibility.validUntil)return fail();
    let plain,d;for(let n=0;n<50;n++){plain=newCode();if(!/^\d{6}$/.test(plain))return fail();d=codeDigest(b.day,plain);if(!codes(s).some(c=>c.day===b.day&&c.digest===d))break;plain=null;}
    if(!plain)return fail();
    const row={id:newId(),bookingId:b.bookingId,bookingRevision:b.revision,childId:b.childId,parentId:b.parentId,day:b.day,digest:d,issuedAt:at,expiresAt:Math.min(at+300000,b.endAt),attempts:0,status:"issued",claimId:null,issuerId:a.staffId,grantRevision:null,sessionDigest:null,validUntil:null,memberUntil:null};
@@ -46,7 +48,7 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
    let claim=null;
    for(let retry=0;retry<8;retry++){
     const snap=await repository.read(),s=structuredClone(snap.state),now=clock(),b=s.bookings.find(x=>x.bookingId===bookingId&&x.childId===a.childId);
-    if(!inHour(b,now))return fail();
+    if(!inHour(b,now)||!transferable(s,b,now))return fail();
     const c=codes(s).find(c=>c.bookingId===b.bookingId&&c.bookingRevision===b.revision&&c.status==="issued");
     if(!c||now>=c.expiresAt||c.attempts>=3)return fail();
     const o=await readOwner(b.childId,b.parentId),e=o&&await paid(s,o,now);
@@ -65,13 +67,13 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
    for(let retry=0;retry<8;retry++){
     const snap=await repository.read(),s=structuredClone(snap.state),now=clock(),b=s.bookings.find(x=>x.bookingId===bookingId&&x.childId===a.childId&&x.revision===claim.bookingRevision);
     const c=codes(s).find(x=>x.id===claim.id&&x.status==="checking"&&x.claimId===claim.claimId);
-    if(!c||!inHour(b,now)||now>=c.expiresAt)return fail();
+    if(!c||!inHour(b,now)||!transferable(s,b,now)||now>=c.expiresAt)return fail();
     const fresh=await student(actor),o=await readOwner(b.childId,b.parentId),e=o&&await paid(s,o,now);
     if(fresh?.childId!==a.childId||fresh.sessionDigest!==a.sessionDigest||!sameOwner(o,claim.owner)||!e)return fail();
     const latestOwner=await readOwner(b.childId,b.parentId),latestStudent=await student(actor);
     if(!sameOwner(o,latestOwner)||latestStudent?.childId!==a.childId||latestStudent.sessionDigest!==a.sessionDigest)return fail();
     const latestEligibility=await paid(s,latestOwner,clock()),at=clock();
-    if(!latestEligibility||latestEligibility.validUntil!==e.validUntil||!inHour(b,at)||at>=c.expiresAt||at>=latestEligibility.validUntil)return fail();
+    if(!latestEligibility||latestEligibility.validUntil!==e.validUntil||!inHour(b,at)||!transferable(s,b,at)||at>=c.expiresAt||at>=latestEligibility.validUntil)return fail();
     const correct=/^\d{6}$/.test(code)&&matches(codeDigest(c.day,code),c.digest);
     let next={...c,claimId:null,status:c.attempts===3?"locked":"issued"};
     if(correct){

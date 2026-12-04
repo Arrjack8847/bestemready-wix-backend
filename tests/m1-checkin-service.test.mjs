@@ -78,3 +78,5 @@ test("LA3 uncertain final write recovers via verified pass without duplicate att
  assert.equal((await x.service.redeem("student",{bookingId:i.bookingId,code:r.code})).ok,false);
  const state=(await x.repo.read()).state;assert.equal(state.n5.length,1);assert.equal(state.bookings[0].bookingStatus,"attended");
 });
+
+test("LA7 staff cannot reissue a code for a permanently ended learning session",async()=>{const x=fixture(),i={bookingId:booking.bookingId,revision:booking.revision,childId};const first=await x.service.issue("staff",i);assert.equal((await x.service.redeem("student",{bookingId:i.bookingId,code:first.code})).ok,true);const snap=await x.repo.read(),b=snap.state.bookings[0];await x.repo.compareAndSet(snap.version,{...snap.state,learning:[{bookingId:b.bookingId,passRevision:b.revision,staffId:"fixture-staff-0001",authorizedAt:start+60000,startedAt:start+60000,endsAt:end,endedAt:start+60000}]});assert.equal((await x.service.issue("staff",{...i,revision:b.revision})).ok,false);assert.equal((await x.repo.read()).state.checkins.length,1);});

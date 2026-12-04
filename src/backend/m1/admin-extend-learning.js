@@ -30,9 +30,10 @@ export async function adminExtendLearning({input,db,clock,resolveStaff,membershi
  const conflict=bookingConflict(s,target,b.childId,now);if(conflict)return fail(conflict);
  const owner=await readOwner(b.childId,b.parentId),eligibility=owner&&await readEligibility(owner);
  if(!owner||!eligibility||eligibility.validUntil!==c.memberUntil||endsAt>c.memberUntil||effectiveEligibility(s,owner,{...eligibility,deposit:"clear"},now).membership!=="active")return fail("MEMBERSHIP_REQUIRED");
- const again=await readOwner(b.childId,b.parentId),fresh=again&&await readEligibility(again),at=clock.now();
+ const again=await readOwner(b.childId,b.parentId),fresh=again&&await readEligibility(again);
  if(!await auth())return fail("ADMIN_ACCESS_REQUIRED");
- if(!again||JSON.stringify(owner)!==JSON.stringify(again)||fresh?.membership!=="active"||fresh.validUntil!==c.memberUntil||at<now||at>=r.endsAt)return fail("EXTENSION_CHANGED");
+ const at=clock.now();
+ if(!again||JSON.stringify(owner)!==JSON.stringify(again)||effectiveEligibility(s,again,fresh,at).membership!=="active"||fresh?.validUntil!==c.memberUntil||at<now||at>=r.endsAt)return fail("EXTENSION_CHANGED");
  const e={bookingId:b.bookingId,revision:b.revision,key,staffId:actor.staffId,reason:input.reason,at,previousEnd:r.endsAt,endsAt};
  const saved=await repo.compareAndSet(snap.version,{...s,learningExtensions:[...extensions(s),e]});
  if(saved.status==="conflict")continue;
