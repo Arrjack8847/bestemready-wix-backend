@@ -1,9 +1,17 @@
-// CI-N1: internal classroom lifecycle. No public route or code issuance yet.
+// CI-N1/N2: internal classroom lifecycle; no public route.
 import {randomUUID} from "node:crypto";
 import {businessDay,dayStart,HOUR,slot} from "./policy.js";
 const id=v=>typeof v==="string"&&/^[a-zA-Z0-9_-]{16,128}$/.test(v);
 const time=v=>Number.isSafeInteger(v)&&v>0;
 const keys=["id","day","startAt","endAt","openedAt","closedAt","staffId"];
+const hash=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
+export const MAX_CLASSROOM_CODES=20;
+function validCodeState(r,now){
+ if(!Object.hasOwn(r,"codeState"))return true;
+ const c=r.codeState;
+ return c&&Object.keys(c).length===2&&Object.hasOwn(c,"issuedAt")&&Object.hasOwn(c,"digests")&&time(c.issuedAt)&&c.issuedAt>=r.openedAt&&c.issuedAt<r.endAt&&(r.closedAt===null||c.issuedAt<=r.closedAt)&&(now===undefined||c.issuedAt<=now)&&Array.isArray(c.digests)&&c.digests.length>=1&&c.digests.length<=MAX_CLASSROOM_CODES&&c.digests.every(hash)&&new Set(c.digests).size===c.digests.length;
+}
+export function classroomSummary(r){const {codeState,...rest}=r;return {...rest,codeGeneration:codeState?.digests.length??0};}
 export const classroomSessions=s=>s.classroomSessions??[];
 function validSlot(day,startAt,endAt){
  try{const x=slot(day,(startAt-dayStart(day))/HOUR,"robotics");return x.startAt===startAt&&x.endAt===endAt;}catch{return false;}
@@ -13,7 +21,7 @@ export function validateClassroomSessions(s,now){
  if(!Array.isArray(rows)||rows.length>10)throw Error("INVALID_CLASSROOM_SESSIONS");
  const ids=new Set(),slots=new Set();
  for(const r of rows){
-  if(!r||Object.keys(r).length!==keys.length||!keys.every(k=>Object.hasOwn(r,k))||!id(r.id)||!id(r.staffId)||!validSlot(r.day,r.startAt,r.endAt)||!time(r.openedAt)||r.openedAt<r.startAt||r.openedAt>=r.endAt||(r.closedAt!==null&&(!time(r.closedAt)||r.closedAt<r.openedAt||r.closedAt>r.endAt))||(now!==undefined&&(r.openedAt>now||(r.closedAt!==null&&r.closedAt>now)))||ids.has(r.id)||slots.has(r.startAt))throw Error("INVALID_CLASSROOM_SESSION");
+  if(!r||Object.keys(r).length!==keys.length+(Object.hasOwn(r,"codeState")?1:0)||!validCodeState(r,now)||!keys.every(k=>Object.hasOwn(r,k))||!id(r.id)||!id(r.staffId)||!validSlot(r.day,r.startAt,r.endAt)||!time(r.openedAt)||r.openedAt<r.startAt||r.openedAt>=r.endAt||(r.closedAt!==null&&(!time(r.closedAt)||r.closedAt<r.openedAt||r.closedAt>r.endAt))||(now!==undefined&&(r.openedAt>now||(r.closedAt!==null&&r.closedAt>now)))||ids.has(r.id)||slots.has(r.startAt))throw Error("INVALID_CLASSROOM_SESSION");
   ids.add(r.id);slots.add(r.startAt);
  }
 }
@@ -42,7 +50,7 @@ export function createClassroomEngine({repository,resolveStaff,clock=Date.now,ne
      const day=businessDay(at),startAt=command.startAt,endAt=startAt+HOUR;
      if(!validSlot(day,startAt,endAt)||at<startAt||at>=endAt)return fail("CLASSROOM_NOT_CURRENT");
      const existing=rows.find(r=>r.startAt===startAt);
-     if(existing&&existing.closedAt===null)return {ok:true,status:"CLASSROOM_OPEN",session:{...existing}};
+     if(existing&&existing.closedAt===null)return {ok:true,status:"CLASSROOM_OPEN",session:classroomSummary(existing)};
      const currentId=existing?.id??null;
      if(observedId===undefined)observedId=currentId;
      else if(observedId!==currentId)return fail("CLASSROOM_CHANGED");
@@ -54,7 +62,7 @@ export function createClassroomEngine({repository,resolveStaff,clock=Date.now,ne
     }else{
      const existing=rows.find(r=>r.id===command.sessionId);
      if(!existing)return fail("CLASSROOM_CHANGED");
-     if(existing.closedAt!==null)return {ok:true,status:"CLASSROOM_CLOSED",session:{...existing}};
+     if(existing.closedAt!==null)return {ok:true,status:"CLASSROOM_CLOSED",session:classroomSummary(existing)};
      if(at<existing.openedAt)return fail("CLASSROOM_UNAVAILABLE");
      result={...existing,closedAt:Math.min(at,existing.endAt)};
      next=rows.map(r=>r.id===existing.id?result:r);
@@ -63,7 +71,7 @@ export function createClassroomEngine({repository,resolveStaff,clock=Date.now,ne
     const saved=await repository.compareAndSet(snap.version,state);
     if(saved.status==="conflict")continue;
     if(saved.status!=="committed")return fail("COMMIT_UNCONFIRMED");
-    return {ok:true,status:opening?"CLASSROOM_OPEN":"CLASSROOM_CLOSED",session:{...result}};
+    return {ok:true,status:opening?"CLASSROOM_OPEN":"CLASSROOM_CLOSED",session:classroomSummary(result)};
    }
    return fail("CLASSROOM_CHANGED");
   }catch{return fail("CLASSROOM_UNAVAILABLE");}

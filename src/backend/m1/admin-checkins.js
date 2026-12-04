@@ -1,6 +1,8 @@
 // A6: bind the reused code service to the actual private Wix account and membership records.
 import {createSchedulingRepository} from "./booking/repository.js";
 import {createCombinedCheckin} from "./booking/checkin-service.js";
+import {createClassroomEngine} from "./booking/classroom-session.js";
+import {createClassroomCodeEngine} from "./booking/classroom-code.js";
 import {readInitialMembership} from "./membership-status.js";
 import {codes} from "./booking/checkin-state.js";
 import {revokeCheckin} from "./booking/checkin-service.js";
@@ -29,6 +31,12 @@ export function checkinContext({db,clock,crypto,resolveStaff=async()=>null,resol
   return {membership:m.status==="active"?"active":"inactive",validUntil:m.expiresAt};
  }
  return {repository,readOwner,readEligibility,service:createCombinedCheckin({repository,resolveStaff,resolveStudent,readOwner,readEligibility,secret:crypto.identityDigest("m1-a6-checkin-key-v1","checkin@example.invalid"),clock:clock.now})};
+}
+// Internal composition for CI-N2; dispatcher routes remain unchanged.
+export function classroomContext({db,clock,crypto,resolveStaff}){
+ const repository=createSchedulingRepository({db,clock:clock.now});
+ const secret=crypto.identityDigest("m1-classroom-code-key-v1","classroom@example.invalid");
+ return {repository,lifecycle:createClassroomEngine({repository,resolveStaff,clock:clock.now}),codes:createClassroomCodeEngine({repository,resolveStaff,secret,clock:clock.now})};
 }
 export async function dispatchAdminCheckins({input,db,clock,resolveStaff,membershipCryptoFor}){
  const actor=await resolveStaff();if(!actor)return fail("ADMIN_ACCESS_REQUIRED");

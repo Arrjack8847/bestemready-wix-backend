@@ -1,0 +1,21 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {createClassroomEngine,activeClassroom,validateClassroomSessions} from "../src/backend/m1/booking/classroom-session.js";
+import {createClassroomCodeEngine,classroomCodeMatches} from "../src/backend/m1/booking/classroom-code.js";
+import {validateSchedule} from "../src/backend/m1/booking/repository.js";
+const start=Date.parse("2026-12-04T10:00:00+08:00"),end=start+3600000,secret="ab".repeat(32);
+async function fixture(){
+ let now=start+1000,version=0,state={scope:"combined-scheduling-preview-v1",bookings:[],commands:[]},mode="",commits=0,serial=0;
+ const actor={staffId:"staff-preview-owner",version:"v1",permissions:["schedule:attendance"]};
+ const repository={read:async()=>({version,state:structuredClone(state)}),compareAndSet:async(v,s)=>{commits++;if(mode==="conflict"){mode="";return {status:"conflict"};}if(mode==="unconfirmed")return {status:"unconfirmed"};if(v!==version)return {status:"conflict"};validateSchedule(s);state=structuredClone(s);version++;return {status:"committed"};}};
+ const common={repository,resolveStaff:async a=>a,clock:()=>now};
+ const lifecycle=createClassroomEngine({...common,newId:()=>("classroom-session-"+(++serial))});
+ const opened=await lifecycle.open(actor,start),sessionId=opened.session.id;
+ const codes=createClassroomCodeEngine({...common,secret,newCode:()=>String(++serial).padStart(6,"0")});
+ return {actor,lifecycle,sessionId,codes,at:v=>now=v,mode:v=>mode=v,state:()=>state,commits:()=>commits,issue:(g=0,a=actor)=>codes.issue(a,{sessionId,expectedGeneration:g}),matches:plain=>classroomCodeMatches({state,now,sessionId,plain,secret})};
+}
+test("staff issues one six digit code, including leading zeros, with no raw code in storage",async()=>{const f=await fixture(),r=await f.issue();assert.equal(r.status,"CLASSROOM_CODE_ISSUED");assert.match(r.code,/^\d{6}$/);assert.equal(r.code,"000002");assert.equal(r.expiresAt,end);assert.equal(r.session.codeGeneration,1);assert.equal(r.session.codeState,undefined);assert.notEqual(f.state().classroomSessions[0].codeState.digests[0],r.code);assert.equal(f.matches(r.code),true);assert.equal(f.matches(r.code),true);assert.equal(f.matches("111111"),false);assert.equal(f.matches(2),false);});
+test("rotation invalidates prior code; stale generation cannot silently replace it",async()=>{const f=await fixture(),a=await f.issue(),b=await f.issue(1);assert.equal(b.session.codeGeneration,2);assert.equal(f.matches(a.code),false);assert.equal(f.matches(b.code),true);assert.equal((await f.issue(1)).status,"CLASSROOM_CODE_CHANGED");const read=await f.lifecycle.open(f.actor,start);assert.equal(read.session.codeGeneration,2);assert.equal(read.session.codeState,undefined);});
+test("closing and slot expiry disable the shared code",async()=>{const f=await fixture(),a=await f.issue();await f.lifecycle.close(f.actor,f.sessionId);assert.equal(f.matches(a.code),false);assert.equal((await f.issue(1)).status,"CLASSROOM_NOT_CURRENT");const g=await fixture(),b=await g.issue();g.at(end);assert.equal(g.matches(b.code),false);assert.equal((await g.issue(1)).status,"CLASSROOM_NOT_CURRENT");});
+test("rejects unauthorized issuance and never discloses an uncertain commit",async()=>{const f=await fixture();assert.equal((await f.issue(0,null)).status,"STAFF_REQUIRED");assert.equal((await f.issue(0,{...f.actor,permissions:[]})).status,"STAFF_REQUIRED");f.mode("unconfirmed");const r=await f.issue();assert.deepEqual(r,{ok:false,status:"COMMIT_UNCONFIRMED"});assert.equal(activeClassroom(f.state(),start+1000).codeState,undefined);f.mode("conflict");assert.equal((await f.issue()).status,"CLASSROOM_CODE_ISSUED");});
+test("rejects malformed code state, duplicate digest history and future issuance",async()=>{const f=await fixture();await f.issue();const s=f.state(),r=s.classroomSessions[0],d=r.codeState.digests[0];for(const codeState of [{issuedAt:start+1000,digests:[d,d]},{issuedAt:end,digests:[d]},{issuedAt:start+1000,digests:["123456"]},{issuedAt:start+1000,digests:[d],plain:"123456"}])assert.throws(()=>validateClassroomSessions({...s,classroomSessions:[{...r,codeState}]}));assert.throws(()=>validateClassroomSessions(s,start));});
