@@ -4,6 +4,10 @@ import {activeClassroom,classroomSummary} from "./booking/classroom-session.js";
 import {createSchedulingRepository} from "./booking/repository.js";
 import {businessDay,dayStart,HOUR,POLICY,slot,isQaNoonSlot} from "./booking/policy.js";
 import {staffAudit} from "./booking/staff-state.js";
+import {capacityFor} from "./booking/centre-capacity.js";
+import {remainingSeats} from "./booking/booking-rules.js";
+import {reservedOffers} from "./booking/automation-state.js";
+import {extensionSeats} from "./booking/learning-extensions.js";
 const id=x=>typeof x==="string"&&/^[a-zA-Z0-9_-]{16,128}$/.test(x);
 const exact=(x,ks)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===ks.length&&ks.every(k=>Object.hasOwn(x,k));
 const fail=status=>({ok:false,status});
@@ -22,19 +26,23 @@ export async function dispatchAdminClassroom({input,db,clock,resolveStaff,member
   const repository=createSchedulingRepository({db,clock:clock.now}),snap=await repository.read(),now=clock.now(),day=businessDay(now),hour=Math.floor((now-dayStart(day))/HOUR);
   const currentSlot=(POLICY.openHours.includes(hour)||isQaNoonSlot(day,hour,"robotics"))?slot(day,hour,"robotics"):null;
   const r=activeClassroom(snap.state,now);
-  const bookings=currentSlot?snap.state.bookings.filter(b=>b.activity==="robotics"&&b.startAt===currentSlot.startAt&&b.endAt===currentSlot.endAt&&["booked","attended","checked-out","held-unpaid","no-show","excused"].includes(b.bookingStatus)):[],
-  audit=staffAudit(snap.state);
+  const audit=staffAudit(snap.state),releases=new Map(audit.filter(a=>a.kind==="reservation-released").map(a=>[a.bookingId,a]));
+  const bookings=currentSlot?snap.state.bookings.filter(b=>b.activity==="robotics"&&b.startAt===currentSlot.startAt&&b.endAt===currentSlot.endAt&&(b.bookingStatus!=="cancelled"||releases.has(b.bookingId))):[];
+  const active=bookings.filter(b=>b.bookingStatus!=="cancelled");
+  const capacity=currentSlot?{limit:capacityFor(snap.state,currentSlot),occupied:active.length+reservedOffers(snap.state,currentSlot)+extensionSeats(snap.state,currentSlot),available:remainingSeats(snap.state,currentSlot),reserved:active.filter(b=>["booked","held-unpaid"].includes(b.bookingStatus)).length,present:active.filter(b=>b.bookingStatus==="attended").length,released:bookings.length-active.length,graceEndsAt:r?Math.min(r.endAt,Math.max(r.startAt,r.openedAt)+15*60000):null}:null;
+  const children=new Map();
   const items=await Promise.all(bookings.map(async b=>{
-   const child=await db.get("Children",b.childId);
+   if(!children.has(b.childId))children.set(b.childId,db.get("Children",b.childId));
+   const child=await children.get(b.childId);
    const name=child?.childId===b.childId&&typeof child.name==="string"&&child.name.trim()&&child.name.length<=120?child.name.trim():null;
    const attended=audit.find(a=>a.bookingId===b.bookingId&&["manual-attendance","verified-check-in"].includes(a.kind));
-   return {bookingId:b.bookingId,studentId:b.childId,name,status:b.bookingStatus,checkedInAt:attended?.at??null};
+   return {bookingId:b.bookingId,studentId:b.childId,name,status:releases.has(b.bookingId)?"reservation-released":b.bookingStatus,checkedInAt:attended?.at??null};
   }));
   // Independent final authority checks run concurrently; neither is removed.
   const [fresh,verifiedActor]=await Promise.all([repository.read(),currentActor()]);
   const observedAt=clock.now();
   if(!verifiedActor)return fail("ADMIN_ACCESS_REQUIRED");
   if(fresh.version!==snap.version||observedAt<now||businessDay(observedAt)!==day||Math.floor((observedAt-dayStart(day))/HOUR)!==hour)return fail("CLASSROOM_CHANGED");
-  return {ok:true,status:"ADMIN_CLASSROOM",observedAt,slot:currentSlot?{startAt:currentSlot.startAt,endAt:currentSlot.endAt}:null,session:r?classroomSummary(r):null,items};
+  return {ok:true,status:"ADMIN_CLASSROOM",observedAt,slot:currentSlot?{startAt:currentSlot.startAt,endAt:currentSlot.endAt}:null,session:r?classroomSummary(r):null,items,capacity};
  }catch{return fail("CLASSROOM_UNAVAILABLE");}
 }
