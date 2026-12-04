@@ -24,7 +24,7 @@ export async function readProjectAccess({db,actor,target}){
  if(actor?.role!=="student"||actor.environment!=="private-preview"||!/^qa-j2-[a-f0-9]{64}$/.test(actor.studentId??""))return fail("STUDENT_AUTH_REQUIRED");
  try{
  const id="m1-"+actor.studentId+"-robot",row=await db.get(PROGRESS_COLLECTION,id),p=view(row,actor.studentId,"robot"),finals=await readFinalLedger(db,actor.studentId),fresh=await db.get(PROGRESS_COLLECTION,id);
- if((await readFinalLedger(db,actor.studentId)).version!==finals.version||(row?.stateVersion??null)!==(fresh?.stateVersion??null)||JSON.stringify(view(fresh,actor.studentId,"robot"))!==JSON.stringify(p))return fail("PROGRESSION_CHANGED");
+ if(JSON.stringify(await readFinalLedger(db,actor.studentId))!==JSON.stringify(finals)||(row?.stateVersion??null)!==(fresh?.stateVersion??null)||JSON.stringify(view(fresh,actor.studentId,"robot"))!==JSON.stringify(p))return fail("PROGRESSION_CHANGED");
  return projectAccess(p,target,finalPasses(finals));
  }catch{return fail("PROGRESSION_UNAVAILABLE");}
 }

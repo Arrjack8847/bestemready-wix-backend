@@ -14,7 +14,14 @@ test("L3 verified staff grade advances level, no student self-award; replay and 
  at+=60000;assert.equal((await cmd("nickname-final-submit",{attemptId:first.attempt.attemptId})).attempt.status,"submitted");
  assert.equal((await readLevelProgress({db,resolveStudent})).progression.currentLevel,1);
  assert.equal((await dispatchAdminFinal({...admin,resolveStaff:async()=>({...staff,permissions:[]})})).status,"ADMIN_ACCESS_REQUIRED");
- assert.equal((await dispatchAdminFinal(admin)).attempt.status,"passed");assert.equal((await dispatchAdminFinal(admin)).attempt.status,"passed");
+ const denied=await dispatchAdminFinal({...admin,input:{...grade,checks:[true,true,false,false]}});assert.equal(denied.attempt.status,"failed");
+ const afterFail=await readLevelProgress({db,resolveStudent});assert.equal(afterFail.progression.currentLevel,1);assert.equal(afterFail.progression.levels[0].status,"awaiting-final");assert.equal(afterFail.progression.levels[1].status,"locked");
+ assert.equal((await readProjectAccess({db,actor,target:{kind:"level",level:2}})).status,"LEVEL_LOCKED");
+ assert.equal((await studentFinalAssessment({...args,input:{action:"nickname-final-start",level:2}})).status,"LEVEL_LOCKED");
+ const retry=await cmd("nickname-final-start");assert.equal(retry.attempt.status,"started");assert.notEqual(retry.attempt.attemptId,first.attempt.attemptId);
+ at+=60000;assert.equal((await cmd("nickname-final-submit",{attemptId:retry.attempt.attemptId})).attempt.status,"submitted");
+ const approved={...admin,input:{...grade,attemptId:retry.attempt.attemptId}};
+ assert.equal((await dispatchAdminFinal(approved)).attempt.status,"passed");assert.equal((await dispatchAdminFinal(approved)).attempt.status,"passed");
  assert.equal((await readLevelProgress({db,resolveStudent})).progression.currentLevel,2);assert.equal((await readProjectAccess({db,actor,target:{kind:"level",level:2}})).ok,true);
  assert.equal((await studentFinalAssessment({...args,resolveStudent:async()=>null,input:{action:"nickname-final-status",level:1}})).status,"STUDENT_AUTH_REQUIRED");
 });
