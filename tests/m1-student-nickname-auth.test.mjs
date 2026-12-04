@@ -75,7 +75,7 @@ test("metadata normalization still rejects changes to authoritative session fiel
 
 test("M5 unpaid or expired students cannot mutate learning but retain dashboard and login",async()=>{const f=setup();await registerStudent({...f,input:registration("MemberStudent","394827")});const auth=createNicknameIdentity(f),a=(await auth.dispatch(login("MemberStudent","394827"))).body;const cmds=[{action:"nickname-course-select",course:"robot"},{action:"nickname-progress-save",course:"robot",event:{kind:"finish",projectId:catalog.learning[0],mode:"learning"}},{action:"nickname-quiz-start",projectId:"funny-cat",attemptId:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"},{action:"nickname-quiz-submit",projectId:"funny-cat",attemptId:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",answers:{}}];for(const cmd of cmds.slice(0,3))assert.equal((await auth.dispatch(cmd,a.studentToken)).body.status,"MEMBERSHIP_REQUIRED");grantTestMembership(f);assert.equal((await auth.dispatch(cmds[0],a.studentToken)).http,200);assert.equal((await auth.dispatch(cmds[1],a.studentToken)).http,200);const started=await auth.dispatch(cmds[2],a.studentToken);assert.equal(started.http,200);const answers=Object.fromEntries(started.body.questions.map(q=>[q.id,0]));f.time.value=initialMembershipEnd(f.time.value);const fresh=(await auth.dispatch(login("MemberStudent","394827"))).body;for(const cmd of [...cmds.slice(0,3),{...cmds[3],answers}]){const result=await auth.dispatch(cmd,fresh.studentToken);assert.equal(result.http,403);assert.equal(result.body.status,"MEMBERSHIP_EXPIRED");}assert.equal((await auth.dispatch({action:"nickname-status"},fresh.studentToken)).body.status,"VERIFIED");assert.deepEqual((await auth.dispatch({action:"nickname-progress-read"},fresh.studentToken)).body.courses[0].completedLessonIds,[catalog.learning[0]]);assert.equal((await auth.dispatch({action:"nickname-membership-status"},fresh.studentToken)).body.membership.status,"expired");const binding=[...f.rows.keys()].find(k=>k.startsWith("SandboxBillingState/p6-"));f.rows.delete(binding);assert.equal((await auth.dispatch(cmds[0],fresh.studentToken)).body.status,"MEMBERSHIP_UNAVAILABLE");});
 
- test("A7 real admission: paid student needs checked-in staff authorization and start; expiry and staff end close writes",async()=>{
+ test("A7 real admission: verified check-in automatically starts learning; staff end closes writes",async()=>{
  const f=setup();f.time.value=Date.parse("2026-12-04T10:10:00+08:00");await registerStudent({...f,input:registration("SessionStudent","394827")});grantTestMembership(f);
  const auth=realNicknameIdentity(f),a=(await auth.dispatch(login("SessionStudent","394827"))).body,studentId=a.student.id,parentId="qa-j2-"+"a".repeat(64),bookingId="booking-fixture-0001",revision="revision-fixture-001";
  f.rows.set("Children/"+studentId,{childId:studentId,parentId,accountStatus:"preview-test",stateVersion:"a".repeat(32)});
@@ -88,10 +88,10 @@ test("M5 unpaid or expired students cannot mutate learning but retain dashboard 
  const issued=await dispatchAdminCheckins({...admin,input:{action:"issue-checkin",bookingId,revision}});assert.equal(issued.status,"ISSUED");
  assert.equal((await auth.dispatch({action:"nickname-checkin-redeem",bookingId,code:issued.code},token)).body.status,"CHECKED_IN");
  let current=(await repo.read()).state.bookings[0].revision;
- assert.equal((await dispatchAdminLearning({...admin,input:{action:"authorize-learning",bookingId,revision:current}})).status,"LEARNING_AUTHORIZED");
- assert.equal((await auth.dispatch(cmd,token)).body.status,"LEARNING_SESSION_REQUIRED");
- assert.equal((await auth.dispatch({action:"nickname-learning-status"},token)).body.status,"LEARNING_READY");
- const beforeStart=(await repo.read()).state.learning[0];assert.equal(beforeStart.startedAt,null);assert.equal(beforeStart.endsAt,null);
+ assert.equal((await auth.dispatch(cmd,token)).body.status,"PROGRESS_READY");
+ assert.equal((await auth.dispatch({action:"nickname-learning-status"},token)).body.status,"LEARNING_RUNNING");
+ const beforeStart=(await repo.read()).state.learning[0];assert.equal(beforeStart.startedAt,f.time.value);assert.equal(beforeStart.endsAt,endAt);
+ assert.equal((await dispatchAdminLearning({...admin,input:{action:"authorize-learning",bookingId,revision:current}})).status,"LEARNING_ALREADY_AUTHORIZED");
  const starts=await Promise.all(Array.from({length:4},()=>auth.dispatch({action:"nickname-learning-start"},token)));
  assert.ok(starts.some(x=>x.body.status==="LEARNING_RUNNING"));
  for(const x of starts.filter(x=>x.body.status==="LEARNING_RUNNING"))assert.equal(x.body.endsAt,endAt);
@@ -154,9 +154,8 @@ test("A12 linked parent reset rotates credential version, revokes old sessions a
  const issued=await dispatchAdminCheckins({...admin,input:{action:"issue-checkin",bookingId,revision}});assert.equal(issued.status,"ISSUED");
  assert.equal((await auth.dispatch({action:"nickname-checkin-redeem",bookingId,code:issued.code},token)).body.status,"CHECKED_IN");
  let current=(await repo.read()).state.bookings[0].revision;
- assert.equal((await dispatchAdminLearning({...admin,input:{action:"authorize-learning",bookingId,revision:current}})).status,"LEARNING_AUTHORIZED");
- assert.equal((await auth.dispatch(cmd,token)).body.status,"LEARNING_SESSION_REQUIRED");
- assert.equal((await auth.dispatch({action:"nickname-learning-status"},token)).body.status,"LEARNING_READY");
+ assert.equal((await auth.dispatch(cmd,token)).body.status,"PROGRESS_READY");
+ assert.equal((await auth.dispatch({action:"nickname-learning-status"},token)).body.status,"LEARNING_RUNNING");
  const running=await auth.dispatch({action:"nickname-learning-start"},token);assert.equal(running.body.endsAt,endAt);
  assert.equal((await auth.dispatch(cmd,token)).http,200);
  const finish={action:"nickname-progress-save",course:"robot",event:{kind:"finish",mode:"learning",projectId:"funny-cat"}};
@@ -320,13 +319,13 @@ test("CI8 manual attendance and code check-in share the real learning authorizat
   }
   let snap=await repo.read();assert.equal(snap.state.n5.length,1);assert.equal(snap.state.learning,undefined);
   const current=snap.state.bookings[0].revision;
-  assert.equal((await call(start)).body.ok,false);
+  assert.equal((await call(start)).body.status,"LEARNING_RUNNING");
   const list=await dispatchAdminLearning({...admin,input:{action:"learning-sessions",day:b.day,page:1}});
-  assert.equal(list.items[0].canAuthorize,true);
-  assert.equal((await dispatchAdminLearning({...admin,input:{action:"authorize-learning",bookingId,revision:current}})).status,"LEARNING_AUTHORIZED");
-  snap=await repo.read();assert.equal(snap.state.learning[0].startedAt,null);
-  assert.equal((await call(level)).body.status,"LEARNING_SESSION_REQUIRED");
-  assert.equal((await call({action:"nickname-learning-status"})).body.status,"LEARNING_READY");
+  assert.equal(list.items[0].canAuthorize,false);
+  assert.equal((await dispatchAdminLearning({...admin,input:{action:"authorize-learning",bookingId,revision:current}})).status,"LEARNING_ALREADY_AUTHORIZED");
+  snap=await repo.read();assert.equal(snap.state.learning[0].startedAt,f.time.value);
+  assert.equal((await call(level)).body.status,"PROJECT_ACCESS_GRANTED");
+  assert.equal((await call({action:"nickname-learning-status"})).body.status,"LEARNING_RUNNING");
   const running=await call(start);assert.equal(running.body.status,"LEARNING_RUNNING");assert.equal(running.body.endsAt,endAt);
   const startedAt=(await repo.read()).state.learning[0].startedAt;
   assert.equal((await call(level)).body.status,"PROJECT_ACCESS_GRANTED");
@@ -337,7 +336,7 @@ test("CI8 manual attendance and code check-in share the real learning authorizat
  }
 });
 
-test("CI-N10 full classroom lifecycle: real PIN booking, shared code, staff learning approval, checkout and expiry",async()=>{
+test("CI-N10 full classroom lifecycle: real PIN booking, shared code, automatic learning, checkout and expiry",async()=>{
  const f=setup(),day="2026-12-04",startAt=Date.parse(day+"T10:00:00+08:00"),endAt=startAt+3600000;
  f.time.value=startAt-1800000;
  const auth=realNicknameIdentity(f),students=[];
@@ -371,11 +370,11 @@ test("CI-N10 full classroom lifecycle: real PIN booking, shared code, staff lear
  assert.equal((await repo.read()).state.n5.length,3);
  assert.equal((await classroom({action:"classroom-close",sessionId:opened.session.id})).status,"CLASSROOM_CLOSED");
  for(const [index,s] of [a,b].entries()){
-  assert.equal((await call(s,start)).body.ok,false);
+  assert.equal((await call(s,start)).body.status,"LEARNING_RUNNING");
   const booking=(await repo.read()).state.bookings.find(x=>x.bookingId===bookings[index]);
-  assert.equal((await dispatchAdminLearning({...admin,input:{action:"authorize-learning",bookingId:booking.bookingId,revision:booking.revision}})).status,"LEARNING_AUTHORIZED");
-  assert.equal((await call(s,{action:"nickname-learning-status"})).body.status,"LEARNING_READY");
-  assert.equal((await call(s,level)).body.status,"LEARNING_SESSION_REQUIRED");
+  assert.equal((await dispatchAdminLearning({...admin,input:{action:"authorize-learning",bookingId:booking.bookingId,revision:booking.revision}})).status,"LEARNING_ALREADY_AUTHORIZED");
+  assert.equal((await call(s,{action:"nickname-learning-status"})).body.status,"LEARNING_RUNNING");
+  assert.equal((await call(s,level)).body.status,"PROJECT_ACCESS_GRANTED");
   const running=await call(s,start);assert.equal(running.body.status,"LEARNING_RUNNING");assert.equal(running.body.endsAt,endAt);
   assert.equal((await call(s,level)).body.status,"PROJECT_ACCESS_GRANTED");
  }
