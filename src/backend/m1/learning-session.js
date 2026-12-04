@@ -54,8 +54,12 @@ export async function dispatchAdminLearning({input,db,clock,resolveStaff}){
  return fail("LEARNING_CHANGED");
  }catch{return fail("LEARNING_UNAVAILABLE");}
 }
-export async function studentLearning({db,clock,crypto,resolveStudent,start=false}){
+export async function studentLearning({db,clock,crypto,resolveStudent}){
  const {repository,service}=checkinContext({db,clock,crypto,resolveStudent});
+ return studentLearningFromContext({repository,service,clock});
+}
+// Internal boundary: production calls this only with the verified check-in service.
+export async function studentLearningFromContext({repository,service,clock}){
  try{
  for(let i=0;i<8;i++){
   const pass=await service.verifyPass(null),now=clock.now();
