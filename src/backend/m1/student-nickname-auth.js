@@ -42,12 +42,14 @@ const sameSession=(a,b)=>Boolean(a&&b&&sessionFields.every(k=>a[k]===b[k]));
 const reply=(http,status,more={})=>({http,body:{ok:http===200,status,...more}});
 const exact=(v,keys)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor,academicAdmission=studentLearning,projectAdmission=readProjectAccess}){
- async function readSession(token){
+ async function readSession(token,verifyBetween){
   if(!tokenOK(token))return null;
   const digest=crypto.sessionDigest(token),row=await db.get(S,digest),now=clock.now();
   if(!row||row.sessionDigest!==digest||!/^s1-[a-f0-9]{64}$/.test(row.accountId??"")||!idOK(row.studentId)||!versionOK(row.stateVersion)||!versionOK(row.accountVersion)||!Number.isSafeInteger(row.createdAt)||row.createdAt>now||row.expiresAt!==row.createdAt+TTL||row.expiresAt<=now||row.revokedAt!==0)return null;
   const account=await db.get(A,row.accountId);
   if(!validAccount(account,row.accountId)||account.studentId!==row.studentId||account.stateVersion!==row.accountVersion)return null;
+  // An internal booking-specific ownership check can run inside the existing strong-read bracket.
+  if(verifyBetween&&!await verifyBetween({row,account}))return null;
   // Recheck session after account lookup, so a concurrent logout cannot revive a stale read.
   const fresh=await db.get(S,digest);
   if(!sameSession(row,fresh)||fresh.expiresAt<=clock.now())return null;
@@ -206,11 +208,12 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
     // Existing parent/child keys identify the canonical record, not a parent login.
     // Only this exact live nickname session can authorize operations for its own child.
     const authority=async()=>{
-     const s=await readSession(token);
-     if(!s||s.row.accountId!==accountId||s.account.studentId!==studentId)return null;
-     const c=await db.get("Children",studentId);
-     if(c?.childId!==studentId||c.accountStatus!=="preview-test"||parentRef(c)!==parentId)return null;
-     const fresh=await readSession(token);
+     // Two strong session/account reads still bracket the child check; no cached authority.
+     const fresh=await readSession(token,async({row,account})=>{
+      if(row.accountId!==accountId||account.studentId!==studentId)return false;
+      const c=await db.get("Children",studentId);
+      return c?.childId===studentId&&c.accountStatus==="preview-test"&&parentRef(c)===parentId;
+     });
      return fresh&&fresh.row.accountId===accountId&&fresh.account.studentId===studentId?parentId:null;
     };
     const action=input.action.replace(/^nickname-/,"parent-"),command={...input,action};
