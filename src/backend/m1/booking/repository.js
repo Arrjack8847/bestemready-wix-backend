@@ -37,7 +37,7 @@ export function validateSchedule(s,scope=COMBINED_SCOPE){
   // including across activities. Keep cancelled bookings outside this index.
   const key=b.activity+"/"+b.startAt,prior=intervals.get(b.childId)??new Set(),start=Number(b.startAt);
   if(prior.has(start))throw Error("OVERLAPPING_BOOKING");prior.add(start);intervals.set(b.childId,prior);
-  const count=(slots.get(key)??0)+1;if(count>(b.activity==="robotics"?MAX_ROBOTICS_CAPACITY:POLICY.capacityPerActivity))throw Error("CAPACITY");slots.set(key,count);
+  const count=(slots.get(key)??0)+1;if(count>(b.activity==="robotics"&&s.centreCapacity?MAX_ROBOTICS_CAPACITY:POLICY.capacityPerActivity))throw Error("CAPACITY");slots.set(key,count);
  }
  if(commands.some(c=>!ids.has(c.bookingId)))throw Error("ORPHAN_COMMAND");
  validateCentreHours(s);validateCentreCapacity(s);validateClosures(s);validateInstructors(s);validateEquipment(s);validateN4(s);validateN5(s);validateCheckins(s);validateDeliveries(s);validateDeposits(s);validateRefundReviews(s);validateRefundExecutions(s);validateManualActions(s);validateLearning(s);validateExtensions(s);validateLearningAudit(s);validateClassroomSessions(s);
