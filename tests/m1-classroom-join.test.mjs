@@ -96,3 +96,30 @@ test("SC2 booked late arrival keeps original booking and expires on time",async(
 test("SC2 walk-in CAS conflict retains one attendance and one attempt",async()=>{
  const f=await fixture({walkIn:true});f.mode("conflict");assert.equal((await f.e.join("012345")).status,"CHECKED_IN");assert.equal(f.charges(),1);assert.equal(f.state().bookings.length,1);assert.equal(f.state().n5.length,1);
 });
+
+test("SC3 keeps all reserved seats through grace period, releases only one on correct walk-in",async()=>{
+ const f=await fixture({walkIn:true,full:true});f.at(start+14*60000);
+ assert.equal((await f.e.join("012345")).status,"SLOT_FULL");assert.equal(f.commits(),0);
+ f.at(start+16*60000);
+ assert.equal((await f.e.join("123456")).status,"CLASSROOM_CODE_REFUSED");assert.equal(f.commits(),0);assert.equal(f.state().bookings.filter(b=>b.bookingStatus==="cancelled").length,0);
+ const joined=await f.e.join("012345");assert.equal(joined.status,"CHECKED_IN");assert.equal(f.commits(),1);
+ const s=f.state();assert.equal(s.bookings.length,6);assert.equal(s.bookings.filter(b=>b.bookingStatus!=="cancelled").length,5);
+ const release=s.n5.filter(a=>a.kind==="reservation-released");assert.equal(release.length,1);
+ assert.equal(s.bookings.find(b=>b.bookingId===release[0].bookingId).bookingStatus,"cancelled");
+ assert.equal(s.n5.filter(a=>a.kind==="verified-check-in").length,1);assert.equal(s.n4,undefined);
+ assert.deepEqual(await f.e.join("012345"),joined);assert.equal(f.commits(),1);
+});
+test("SC3 late booked arrival retains reservation without releasing anyone",async()=>{
+ const f=await fixture();f.at(start+20*60000);
+ const r=await f.e.join("012345");assert.equal(r.bookingId,"booking-123456789");assert.equal(f.state().n5.length,1);
+});
+test("SC3 never releases reservation on inactive membership or expired classroom",async()=>{
+ const f=await fixture({walkIn:true,full:true});f.at(start+20*60000);f.eligible(false);
+ assert.equal((await f.e.join("012345")).status,"MEMBERSHIP_REQUIRED");assert.equal(f.commits(),0);assert.equal(f.state().bookings.length,5);
+ f.at(end);assert.equal((await f.e.join("012345")).status,"CLASSROOM_NOT_OPEN");assert.equal(f.commits(),0);
+});
+test("SC3 release and check-in survive CAS retry without duplicate audits",async()=>{
+ const f=await fixture({walkIn:true,full:true});f.at(start+20*60000);f.mode("conflict");
+ assert.equal((await f.e.join("012345")).status,"CHECKED_IN");assert.equal(f.charges(),1);
+ assert.equal(f.state().n5.filter(a=>a.kind==="reservation-released").length,1);assert.equal(f.state().bookings.length,6);
+});
