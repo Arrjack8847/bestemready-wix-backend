@@ -4,6 +4,19 @@ import {readRenewalLedger} from "./membership-renewal-ledger.js";
 import {account,clean} from "./admin-students.js";
 import {sandboxCheckoutUrl,CHECKOUT_TERMS} from "./parent-membership-checkout.js";
 const C="SandboxBillingState",scope="m1-p5-parent-enrollment-v1",child=x=>typeof x==="string"&&/^qa-j2-[a-f0-9]{64}$/.test(x),id=x=>typeof x==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(x),stamp=x=>Number.isSafeInteger(x)&&x>0;
+// Bound concurrent family work within one page; avoid a burst of ten independent
+// history-verification chains. Confirmation reads remain fresh.
+const FAMILY_READ_BATCH=3,ARCHIVE_CONFIRM_BATCH=4;
+async function mapBatches(items,size,read){
+ const result=[];
+ for(let i=0;i<items.length;i+=size){
+  const batch=await Promise.allSettled(items.slice(i,i+size).map(read));
+  const failure=batch.find(x=>x.status==="rejected");
+  if(failure)throw failure.reason;
+  result.push(...batch.map(x=>x.value));
+ }
+ return result;
+}
 const exact=(x,k)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(v=>Object.hasOwn(x,v)),fail=status=>({ok:false,status});
 const fixture=(p,k)=>p?.parentId===k&&p.accountStatus==="preview-test"&&p.emailVerified===true&&p.email===k+"@example.invalid";
 function decode(row){if(!row||row.environment!=="sandbox-qa"||typeof row.stateVersion!=="string"||!row.stateVersion||typeof row.stateJson!=="string")throw Error("PAYMENT_RECORD_INVALID");return JSON.parse(row.stateJson);}
@@ -68,7 +81,7 @@ export async function paymentDetail({db,crypto,clock,parentId,includeArchives=tr
    archives.push({key:archiveKey,row:saved,transaction:closedTx(original,t)});
    previous=original.previousClosedReference;after=original.createdAt;
   }
-  for(const entry of archives)if(JSON.stringify(entry.row)!==JSON.stringify(await db.get(C,entry.key)))throw Error("PAYMENTS_CHANGED");
+  await mapBatches(archives,ARCHIVE_CONFIRM_BATCH,async entry=>{if(JSON.stringify(entry.row)!==JSON.stringify(await db.get(C,entry.key)))throw Error("PAYMENTS_CHANGED");});
  }
  if(JSON.stringify(row)!==JSON.stringify(await db.get(C,key(crypto,parentId)))||gkey&&JSON.stringify(g)!==JSON.stringify(await db.get(C,gkey))||ledger&&JSON.stringify(ledger.row)!==JSON.stringify(await db.get(C,ledger.key))||a&&JSON.stringify(a)!==JSON.stringify(await account(db,a.accountId))||!fixture(await db.get("Parents",parentId),parentId))throw Error("PAYMENTS_CHANGED");
  return {...result,transactions:[...result.transactions.reverse(),...archives.map(x=>x.transaction)].sort((a,b)=>b.recordedAt-a.recordedAt)};
@@ -81,7 +94,7 @@ export async function adminPayments({input,db,clock,resolveStaff,membershipCrypt
  const crypto=await membershipCryptoFor(),now=clock.now();
  let result;
  if(list){const first=await db.listPreviewPaymentParents(input.page);if(!Number.isSafeInteger(first.total)||first.total<0||!Array.isArray(first.items)||first.items.length!==Math.min(10,Math.max(0,first.total-(input.page-1)*10))||new Set(first.items).size!==first.items.length||!first.items.every(child))throw Error("INVALID_DIRECTORY");
- const items=await Promise.all(first.items.map(async parentId=>{try{const d=await paymentDetail({db,crypto,clock,parentId,includeArchives:false});return {parentId,nickname:d.nickname,latest:d.transactions[0]??null,available:true};}catch{return {parentId,nickname:null,latest:null,available:false};}}));
+ const items=await mapBatches(first.items,FAMILY_READ_BATCH,async parentId=>{try{const d=await paymentDetail({db,crypto,clock,parentId,includeArchives:false});return {parentId,nickname:d.nickname,latest:d.transactions[0]??null,available:true};}catch{return {parentId,nickname:null,latest:null,available:false};}});
  if(JSON.stringify(first)!==JSON.stringify(await db.listPreviewPaymentParents(input.page)))return fail("PAYMENT_DIRECTORY_CHANGED");
  result={ok:true,status:"PAYMENT_FAMILIES",page:input.page,total:first.total,observedAt:now,items};
  }else{const d=await paymentDetail({db,crypto,clock,parentId:input.parentId});result={ok:true,status:"PAYMENT_FAMILY_DETAIL",observedAt:clock.now(),...d};}

@@ -17,3 +17,26 @@ test("B7.3 displays closed unpaid initial checkout and linked archive without pa
  saved=null;await assert.rejects(run);
  saved=encode({...archive,original:{...original,previousClosedReference:currentReference}});await assert.rejects(run);
 });
+
+test("PF11 payment pages bound family concurrency, preserve order and isolate unavailable records",async()=>{
+ const ids=Array.from({length:10},(_,i)=>"qa-j2-"+String(i+1).padStart(64,"0"));
+ const actor={staffId:"staff-reviewer-00001",version:"v",permissions:["finance:read"]};
+ let concurrent=0,peak=0,listReads=0;const ownerReads=new Map(),events=[];
+ const db={listPreviewPaymentParents:async()=>{listReads++;events.push("directory");return {total:10,items:ids};},get:async(c,k)=>{
+  if(c!=="Parents")return null;
+  const n=(ownerReads.get(k)??0)+1;ownerReads.set(k,n);
+  if(n===1){concurrent++;peak=Math.max(peak,concurrent);await new Promise(setImmediate);concurrent--;}
+  if(k===ids[4])return null;
+  return {parentId:k,accountStatus:"preview-test",emailVerified:true,email:k+"@example.invalid"};
+ }};
+ const r=await adminPayments({input:{action:"payment-families",page:1},db,clock,membershipCryptoFor:async()=>crypto,resolveStaff:async()=>actor});
+ assert.equal(r.status,"PAYMENT_FAMILIES");assert.equal(peak,3);assert.equal(listReads,2);
+ assert.deepEqual(r.items.map(x=>x.parentId),ids);assert.equal(r.items[4].available,false);assert.equal(r.items.filter(x=>x.available).length,9);
+ for(const k of ids.filter(x=>x!==ids[4]))assert.equal(ownerReads.get(k),2);
+});
+test("PF11 changed payment page still fails closed after bounded retrieval",async()=>{
+ const actor={staffId:"staff-reviewer-00001",version:"v",permissions:["finance:read"]};let reads=0;
+ const db={get:async c=>c==="Parents"?parent:null,listPreviewPaymentParents:async()=>++reads===1?{total:1,items:[parentId]}:{total:0,items:[]}};
+ const r=await adminPayments({input:{action:"payment-families",page:1},db,clock,membershipCryptoFor:async()=>crypto,resolveStaff:async()=>actor});
+ assert.equal(r.status,"PAYMENT_DIRECTORY_CHANGED");
+});
