@@ -4,17 +4,17 @@ import {centreWeek,hoursForDay} from "./booking/centre-hours.js";
 // B3: use canonical schedule validation and the same seat count as booking creation.
 import {POLICY,DAY,businessDay,dayStart,slot,canBookSlot} from "./booking/policy.js";
 import {createSchedulingRepository,validateSchedule} from "./booking/repository.js";
-import {remainingSeats} from "./booking/booking-rules.js";
+import {createAvailabilitySeatReader} from "./booking/booking-rules.js";
 import {readInitialMembership} from "./membership-status.js";
 export function projectAvailability(state,now,membership){
  validateSchedule(state);
  if(state.bookings.some(b=>b.createdAt>now||b.updatedAt>now)||(state.n4?.waitlist??[]).some(w=>w.joinedAt>now||(w.offeredAt!==null&&w.offeredAt>now)))throw Error("FUTURE_RECORD");
- const days=[],today=dayStart(businessDay(now));
+ const seats=createAvailabilitySeatReader(state),days=[],today=dayStart(businessDay(now));
  for(let d=0;d<=POLICY.advanceDays;d++){
   const day=businessDay(today+d*DAY),slots=[];
   for(const hour of hoursForDay(state,day)){
    const s=slot(day,hour,"robotics");if(!canBookSlot(s,now))continue;
-   slots.push({hour,startAt:s.startAt,endAt:s.endAt,remaining:remainingSeats(state,s),withinMembership:membership.status==="active"&&s.endAt<=membership.expiresAt});
+   slots.push({hour,startAt:s.startAt,endAt:s.endAt,remaining:seats(s),withinMembership:membership.status==="active"&&s.endAt<=membership.expiresAt});
   }
   days.push({day,slots});
  }
