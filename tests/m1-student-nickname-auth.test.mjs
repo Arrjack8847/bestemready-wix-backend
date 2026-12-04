@@ -372,6 +372,8 @@ test("CI-N10 full classroom lifecycle: real PIN booking, shared code, automatic 
  assert.equal(attendanceAudit.filter(x=>x.kind==="verified-check-in").length,3);
  assert.deepEqual(attendanceAudit.filter(x=>x.kind==="walk-in").map(x=>x.bookingId),[guestJoin.body.bookingId]);
  // LS7: a replacement login may recover a verified shared-code pass, not duplicate attendance.
+ const combined=await call(guest,{...join,includeLab:true});assert.equal(combined.http,200);assert.equal(combined.body.status,"CHECKED_IN");assert.equal(combined.body.bookingId,guestJoin.body.bookingId);
+ assert.equal(combined.body.labOverview.status,"LAB_OVERVIEW");assert.equal(combined.body.labOverview.endsAt,endAt);assert.equal(combined.body.labOverview.progression.levels[0].status,"unlocked");assert.ok(combined.body.labOverview.progression.levels.slice(1).every(x=>x.status==="locked"));
  const firstLearning=await call(guest,start);assert.equal(firstLearning.body.status,"LEARNING_RUNNING");
  const beforeRecovery=(await repo.read()).state;
  const guestAgain=(await auth.dispatch(login("ClassroomGuest","628493"))).body;
