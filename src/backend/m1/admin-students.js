@@ -26,9 +26,16 @@ export async function dispatchAdminStudents({input,db,clock,resolveStaff,members
    return {ok:true,status:"ADMIN_STUDENTS",page:input.page,total:first.total,items};
   }
   const row=await account(db,input.accountId);if(!row)return fail("STUDENT_NOT_FOUND");
-  const student=clean(row,clock.now()),key="m1-"+row.studentId+"-robot",p=await db.get("M1StudentProgress",key),v=view(p,row.studentId,"robot");
-  const m=await readInitialMembership({db,crypto:await membershipCryptoFor(),clock,studentId:row.studentId,accountId:row.accountId});
-  if(JSON.stringify(row)!==JSON.stringify(await account(db,input.accountId))||JSON.stringify(p)!==JSON.stringify(await db.get("M1StudentProgress",key)))return fail("DIRECTORY_CHANGED");
+  const student=clean(row,clock.now()),key="m1-"+row.studentId+"-robot";
+  // Independent observations share a round; confirmations cannot start until
+  // both have finished. Retain all strong reads and the final staff check.
+  const [p,m]=await Promise.all([
+   db.get("M1StudentProgress",key),
+   (async()=>readInitialMembership({db,crypto:await membershipCryptoFor(),clock,studentId:row.studentId,accountId:row.accountId}))()
+  ]);
+  const v=view(p,row.studentId,"robot");
+  const [confirmedAccount,confirmedProgress]=await Promise.all([account(db,input.accountId),db.get("M1StudentProgress",key)]);
+  if(JSON.stringify(row)!==JSON.stringify(confirmedAccount)||JSON.stringify(p)!==JSON.stringify(confirmedProgress))return fail("DIRECTORY_CHANGED");
   if(!await still())return fail("ADMIN_ACCESS_REQUIRED");
   return {ok:true,status:"ADMIN_STUDENT_PROFILE",student:{...student,membershipStatus:m.status,expiresAt:m.expiresAt,completedLessons:v.completedLessonIds.length,totalLessons:v.totalLessons,completedProjects:v.completedProjectIds.length,totalProjects:v.totalProjects,completionPercent:v.completionPercent,verifiedQuizAttempts:v.quizResults.filter(q=>q.verification==="server-verified").length,lastActivityAt:v.lastActivityAt}};
  }catch{return fail("DIRECTORY_UNAVAILABLE");}

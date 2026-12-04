@@ -6,7 +6,7 @@ const ref=x=>typeof x==="string"?x:x?._id??x?.id;
 export async function readUpcomingBookings({db,clock,studentId,accountId,parentId}){
  if(!isChildId(studentId)||!/^s1-[a-f0-9]{64}$/.test(accountId??"")||(parentId!==undefined&&!isChildId(parentId)))throw Error("INVALID_BOOKING_IDENTITY");
  async function owner(){
-  const account=await db.get("M1StudentAccounts",accountId),child=await db.get("Children",studentId);
+  const [account,child]=await Promise.all([db.get("M1StudentAccounts",accountId),db.get("Children",studentId)]);
   if(account?.studentId!==studentId||account.accountStatus!=="preview-test"||typeof account.stateVersion!=="string")throw Error("INVALID_ACCOUNT");
   if(child&&(child.childId!==studentId||child.accountStatus!=="preview-test"||typeof child.stateVersion!=="string"||!isChildId(ref(child.parentId))))throw Error("INVALID_CHILD");
   const p=child?ref(child.parentId):null;

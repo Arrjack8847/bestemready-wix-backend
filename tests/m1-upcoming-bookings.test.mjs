@@ -11,3 +11,19 @@ test("B4 shows only owned future Robotics reservations, chronological and withou
  const later=await readUpcomingBookings({...args,clock:{now:()=>slot(day,10,"robotics").startAt}});assert.equal(later.items.length,1);
  state.bookings.push(make(6,16,"booked",studentId,other));await assert.rejects(()=>readUpcomingBookings(args));
 });
+
+test("PF11 upcoming bookings parallelize ownership reads while preserving both confirmation rounds",async()=>{
+ const account={studentId,accountStatus:"preview-test",stateVersion:"account-v"},child={childId:studentId,parentId,accountStatus:"preview-test",stateVersion:"child-v"};
+ const state={scope,bookings:[],commands:[]},events=[],release={};let a=0,b=0;
+ const gate=key=>new Promise(resolve=>{release[key]=resolve;});
+ const db={get:async c=>{
+  if(c==="M1StudentAccounts"){const key="account-"+(++a);events.push(key);await gate(key);return account;}
+  if(c==="Children"){const key="child-"+(++b);events.push(key);await gate(key);return child;}
+  events.push("schedule");return {environment:"private-preview",stateVersion:"schedule-v",stateJson:JSON.stringify(state)};
+ }};
+ const run=readUpcomingBookings({db,clock:{now:()=>now},studentId,accountId,parentId});
+ const flush=()=>new Promise(setImmediate);await flush();assert.deepEqual(events,["account-1","child-1"]);
+ release["account-1"]();await flush();assert.equal(events.length,2);
+ release["child-1"]();await flush();assert.deepEqual(events,["account-1","child-1","schedule","account-2","child-2"]);
+ release["account-2"]();release["child-2"]();assert.equal((await run).items.length,0);assert.equal(events.at(-1),"schedule");
+});
