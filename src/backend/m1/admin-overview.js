@@ -3,6 +3,7 @@ import {createHash,timingSafeEqual} from "node:crypto";
 import {createSchedulingRepository} from "./booking/repository.js";
 import {businessDay} from "./booking/policy.js";
 import {n4} from "./booking/automation-state.js";
+import {clean} from "./admin-students.js";
 const digest=x=>createHash("sha256").update(x,"utf8").digest("hex");
 const hex=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
 const known=["schedule:read","schedule:walk-in","schedule:attendance","schedule:excuse","finance:refund","finance:read","reports:export","accounts:recover"];
@@ -20,17 +21,22 @@ export function resolveOverviewStaff({enabled,roster,key}){
   return match;
  }catch{return null;}
 }
-export async function readAdminOverview({db,clock,resolveStaff}){
+export async function readAdminOverview({db,clock,resolveStaff,includeDirectory=false}){
  const first=await resolveStaff();if(!first)return {ok:false,status:"ADMIN_ACCESS_REQUIRED"};
  const repository=createSchedulingRepository({db,clock:clock.now});
- const [snap,students]=await Promise.all([repository.read(),db.countPreviewStudents()]);
+ const readStudents=()=>includeDirectory?db.listPreviewStudents(1):db.countPreviewStudents();
+ const [snap,records]=await Promise.all([repository.read(),readStudents()]);
+ const students=includeDirectory?records.total:records;
  if(!Number.isSafeInteger(students)||students<0)throw Error("COUNT_UNCONFIRMED");
  // Both first observations must finish before either confirmation begins.
- const [again,fresh]=await Promise.all([db.countPreviewStudents(),repository.read()]);
+ const [confirmed,fresh]=await Promise.all([readStudents(),repository.read()]);
+ const again=includeDirectory?confirmed.total:confirmed;
  const actor=await resolveStaff();
  if(!actor||actor.staffId!==first.staffId||actor.version!==first.version)return {ok:false,status:"ADMIN_ACCESS_REQUIRED"};
- if(again!==students||snap.version!==fresh.version||JSON.stringify(snap.state)!==JSON.stringify(fresh.state))return {ok:false,status:"OVERVIEW_CHANGED"};
+ if(again!==students||(includeDirectory&&JSON.stringify(records)!==JSON.stringify(confirmed))||snap.version!==fresh.version||JSON.stringify(snap.state)!==JSON.stringify(fresh.state))return {ok:false,status:"OVERVIEW_CHANGED"};
  const now=clock.now();if(!Number.isSafeInteger(now)||now<=0)throw Error("INVALID_CLOCK");
  const day=businessDay(now),b=snap.state.bookings.filter(x=>x.activity==="robotics"),wait=n4(snap.state).waitlist.filter(x=>x.activity==="robotics");
- return {ok:true,status:"ADMIN_OVERVIEW",actor:{staffId:actor.staffId,displayName:actor.displayName,role:"admin"},observedAt:now,metrics:{registeredPreviewAccounts:students,roboticsBookingsToday:b.filter(x=>x.day===day&&x.bookingStatus!=="cancelled").length,upcomingRoboticsBookings:b.filter(x=>x.startAt>now&&x.bookingStatus==="booked").length,attendanceRecordedToday:b.filter(x=>x.day===day&&["attended","checked-out"].includes(x.bookingStatus)).length,waitingListEntries:wait.filter(x=>x.status==="queued"&&x.startAt>now).length,activeWaitlistOffers:wait.filter(x=>x.status==="offered"&&x.expiresAt>now).length}};
+ const items=includeDirectory?records.items.map(x=>clean(x,now)):null;
+ if(includeDirectory&&(items.length!==Math.min(10,students)||new Set(records.items.map(x=>x.studentId)).size!==items.length||new Set(items.map(x=>x.accountId)).size!==items.length))throw Error("DIRECTORY_UNCONFIRMED");
+ return {ok:true,status:"ADMIN_OVERVIEW",...(includeDirectory?{directory:{ok:true,status:"ADMIN_STUDENTS",page:1,total:students,items}}:{}),actor:{staffId:actor.staffId,displayName:actor.displayName,role:"admin"},observedAt:now,metrics:{registeredPreviewAccounts:students,roboticsBookingsToday:b.filter(x=>x.day===day&&x.bookingStatus!=="cancelled").length,upcomingRoboticsBookings:b.filter(x=>x.startAt>now&&x.bookingStatus==="booked").length,attendanceRecordedToday:b.filter(x=>x.day===day&&["attended","checked-out"].includes(x.bookingStatus)).length,waitingListEntries:wait.filter(x=>x.status==="queued"&&x.startAt>now).length,activeWaitlistOffers:wait.filter(x=>x.status==="offered"&&x.expiresAt>now).length}};
 }

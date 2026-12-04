@@ -18,3 +18,19 @@ test("PF2 overview reads in two parallel rounds with final authorization",async(
  pending[3](null);assert.equal((await result).status,"ADMIN_OVERVIEW");
  assert.deepEqual(events,["auth","schedule","count","count","schedule","auth"]);
 });
+
+import {nicknameRecordId} from "../src/backend/m1/student-registration.js";
+test("PF7 admin overview and directory reuse two paged count reads, preserve authorization and redact account fields",async()=>{
+ const nickname="PreviewStudent",row={accountId:nicknameRecordId(nickname.toLowerCase()),studentId:"qa-j2-"+"a".repeat(64),nickname,nicknameKey:nickname.toLowerCase(),accountStatus:"preview-test",registeredAt:1700000000000,stateVersion:"a".repeat(32),pinHash:"private"};
+ let schedule=0,list=0,auth=0;
+ const db={get:async()=>{schedule++;return null;},listPreviewStudents:async page=>{assert.equal(page,1);list++;return {total:1,items:[row]};},countPreviewStudents:async()=>{throw Error("redundant count");}};
+ const r=await readAdminOverview({db,clock:{now:()=>1700000001000},resolveStaff:async()=>{auth++;return resolve();},includeDirectory:true});
+ assert.equal(r.status,"ADMIN_OVERVIEW");assert.equal(r.metrics.registeredPreviewAccounts,1);assert.deepEqual(r.directory,{ok:true,status:"ADMIN_STUDENTS",page:1,total:1,items:[{accountId:row.accountId,nickname,registeredAt:row.registeredAt}]});assert.deepEqual([schedule,list,auth],[2,2,2]);
+});
+test("PF7 combined admin read rejects a changed directory even when the count is unchanged",async()=>{
+ let reads=0;const db={get:async()=>null,listPreviewStudents:async()=>({total:1,items:[{version:++reads}]})};
+ const r=await readAdminOverview({db,clock:{now:()=>Date.now()},resolveStaff:async()=>resolve(),includeDirectory:true});assert.deepEqual(r,{ok:false,status:"OVERVIEW_CHANGED"});
+});
+test("PF7 combined admin read returns no directory when staff access is revoked",async()=>{
+ let auth=0;const r=await readAdminOverview({db:{get:async()=>null,listPreviewStudents:async()=>({total:0,items:[]})},clock:{now:()=>Date.now()},resolveStaff:async()=>++auth===1?resolve():null,includeDirectory:true});assert.deepEqual(r,{ok:false,status:"ADMIN_ACCESS_REQUIRED"});
+});
