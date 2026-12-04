@@ -165,3 +165,24 @@ test("A12 linked parent reset rotates credential version, revokes old sessions a
  assert.equal((await auth.dispatch({action:"nickname-learning-start"},token)).body.ok,false);
  const saved=await auth.dispatch({action:"nickname-progress-read"},token);assert.equal(saved.http,200);assert.ok(saved.body.courses[0].completedLessonIds.includes("funny-cat"));
  });
+
+test("Direct student booking: PIN session creates, retries, moves and cancels only its own booking, without email OTP",async()=>{
+ const f=setup();await registerStudent({...f,input:registration("BookingStudent","394827")});await registerStudent({...f,input:registration("OtherBooking","739482")});
+ grantTestMembership(f);const auth=createNicknameIdentity(f),a=(await auth.dispatch(login("BookingStudent","394827"))).body,b=(await auth.dispatch(login("OtherBooking","739482"))).body;
+ for(const s of [a,b])f.rows.set("Children/"+s.student.id,{childId:s.student.id,parentId:"qa-j2-"+"a".repeat(64),accountStatus:"preview-test"});
+ const day=new Date(f.time.value+86400000+28800000).toISOString().slice(0,10),cmd={action:"nickname-booking-create",day,hour:13,requestId:"direct-booking-00001"};
+ assert.equal((await auth.dispatch(cmd)).http,401);
+ assert.equal((await auth.dispatch({...cmd,studentId:b.student.id},a.studentToken)).http,400);
+ const r=await auth.dispatch(cmd,a.studentToken);assert.equal(r.http,200);assert.deepEqual((await auth.dispatch(cmd,a.studentToken)).body,r.body);
+ const repo=createSchedulingRepository({db:f.db,clock:f.clock.now}),booking=(await repo.read()).state.bookings.find(x=>x.bookingId===r.body.booking.bookingId);
+ assert.equal(booking.childId,a.student.id);
+ const move={action:"nickname-booking-reschedule",bookingId:booking.bookingId,revision:booking.revision,day,hour:14,requestId:"direct-reschedule-0001"};
+ assert.equal((await auth.dispatch(move,b.studentToken)).http,409);
+ const moved=await auth.dispatch(move,a.studentToken);assert.equal(moved.http,200);
+ const next=(await repo.read()).state.bookings.find(x=>x.bookingId===moved.body.booking.bookingId);
+ const cancel={action:"nickname-booking-cancel",bookingId:next.bookingId,revision:next.revision,requestId:"direct-cancel-000001"};
+ assert.equal((await auth.dispatch(cancel,b.studentToken)).http,409);
+ assert.equal((await auth.dispatch({action:"nickname-waitlist-view"},a.studentToken)).http,200);
+ assert.equal((await auth.dispatch(cancel,a.studentToken)).body.booking.bookingStatus,"cancelled");
+ await auth.dispatch({action:"nickname-logout"},a.studentToken);assert.equal((await auth.dispatch(cmd,a.studentToken)).http,401);
+});

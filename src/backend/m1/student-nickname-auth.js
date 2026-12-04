@@ -1,3 +1,7 @@
+import {createParentBooking} from "./booking/create-booking.js";
+import {cancelParentBooking} from "./booking/cancel-booking.js";
+import {rescheduleParentBooking} from "./booking/reschedule-booking.js";
+import {dispatchWaitlist,advanceWaitlist} from "./booking/waitlist.js";
 import {studentNotificationCentre} from "./notification-centre.js";
 import {studentAcademicNotices} from "./academic-notices.js";
 import {studentCertificates} from "./digital-certificates.js";
@@ -180,6 +184,31 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
     const {service}=checkinContext({db,clock,crypto:await membershipCryptoFor(),resolveStudent:async()=>{const s=await readSession(token);return s&&s.row.accountId===found.row.accountId?{childId:s.account.studentId,sessionToken:token}:null;}});
     if(redeem){const result=await service.redeem(null,{bookingId:input.bookingId,code:input.code});return result.ok?reply(200,"CHECKED_IN",{bookingId:result.bookingId,validUntil:result.validUntil}):reply(409,"CHECKIN_REFUSED");}
     const pass=await service.verifyPass(null);return reply(200,"CHECKIN_STATUS",{pass});
+   }
+   if(["nickname-booking-create","nickname-booking-cancel","nickname-booking-reschedule","nickname-waitlist-view","nickname-waitlist-join","nickname-waitlist-accept","nickname-waitlist-decline"].includes(input?.action)){
+    const found=await readSession(token);if(!found)return reply(401,"STUDENT_AUTH_REQUIRED");
+    const studentId=found.account.studentId,accountId=found.row.accountId;
+    const child=await db.get("Children",studentId);
+    const parentRef=c=>typeof c?.parentId==="string"?c.parentId:c?.parentId?._id??c?.parentId?.id;
+    const parentId=parentRef(child);
+    if(!idOK(parentId)||child?.childId!==studentId||child.accountStatus!=="preview-test")return reply(403,"NOT_AUTHORIZED");
+    // Existing parent/child keys identify the canonical record, not a parent login.
+    // Only this exact live nickname session can authorize operations for its own child.
+    const authority=async()=>{
+     const s=await readSession(token);
+     if(!s||s.row.accountId!==accountId||s.account.studentId!==studentId)return null;
+     const c=await db.get("Children",studentId);
+     if(c?.childId!==studentId||c.accountStatus!=="preview-test"||parentRef(c)!==parentId)return null;
+     const fresh=await readSession(token);
+     return fresh&&fresh.row.accountId===accountId&&fresh.account.studentId===studentId?parentId:null;
+    };
+    const action=input.action.replace(/^nickname-/,"parent-"),command={...input,action};
+    const args={input:command,db,crypto:await membershipCryptoFor(),clock,parentId,studentId,accountId,authority};
+    if(action.startsWith("parent-waitlist-"))return await dispatchWaitlist(args);
+    if(action==="parent-booking-create")return await createParentBooking(args);
+    const result=await (action==="parent-booking-cancel"?cancelParentBooking:rescheduleParentBooking)(args);
+    if(result.http===200)try{await advanceWaitlist(args);}catch{}
+    return result;
    }
    if(input?.action==="nickname-booking-history"){
     if(!exact(input,["action"]))return reply(400,"INVALID_INPUT");
