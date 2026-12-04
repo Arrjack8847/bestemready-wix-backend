@@ -256,7 +256,13 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
     if(!receiptEmailFor)return;
     try{
      const current=decode(await db.get(C,key));
-     if(current?.status==="verified"&&current.paymentId===evidence.paymentId&&current.reference===p.reference&&current.receipt&&await authority()===parentId)await receiptEmailFor({record:current,parentId,authority});
+     if(current?.status==="verified"&&current.paymentId===evidence.paymentId&&current.reference===p.reference&&current.receipt&&await authority()===parentId){
+      // REG2.7: email is independent of student finalization. Log only a bounded
+      // delivery classification, never recipient, provider IDs, or receipt contents.
+      const outcome=await receiptEmailFor({record:current,parentId,authority});
+      if(["PROVIDER_ACCEPTED","ALREADY_RESERVED","NOT_CONFIGURED","RECIPIENT_NOT_AUTHORIZED","EMAIL_BUDGET_LIMIT","DELIVERY_UNCONFIRMED","DISPATCH_UNCONFIRMED"].includes(outcome))console.info("M1_RECEIPT_EMAIL_OUTCOME",outcome);
+      else console.warn("M1_RECEIPT_EMAIL_UNCONFIRMED");
+     }
     }catch{console.warn("M1_RECEIPT_EMAIL_UNCONFIRMED");}
    }
    async function finalizeCombined(record){

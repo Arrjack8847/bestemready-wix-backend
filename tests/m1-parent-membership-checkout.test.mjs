@@ -482,3 +482,33 @@ test("REG2.6 retains verified payment on interrupted child storage and resumes w
  assert.equal((await call({action:"parent-student-recover"})).body.status,"STUDENT_DETAILS_RECOVERED");
  assert.equal(posts,1);assert.equal([...f.rows.keys()].filter(k=>k.startsWith("Children/")).length,1);
 });
+
+test("REG2.7 real receipt adapter sends only after verified combined payment, once, with no child details in email",async()=>{
+ const {sendInitialReceiptEmail}=await import("../src/backend/m1/initial-receipt-email.js");
+ const f=setup();let ref,posts=0,paid=false;const messages=[];
+ const providerFor=async()=>async x=>{ref=x;posts++;return {providerId:"test-1",checkoutUrl:url};};
+ const lookupFor=async()=>async()=>paid?evidence(ref):evidence(ref,{status:"pending",payments:[]});
+ const receiptEmailFor=args=>sendInitialReceiptEmail({...args,db:f.db,crypto:f.crypto,clock:f.clock,configFor:async()=>({enabled:"1",recipient:"parent@example.com",sender:"sender@example.com",apiKey:"fixture-key"}),request:async(u,o)=>{
+  assert.equal(u,"https://api.resend.com/emails");
+  messages.push(JSON.parse(o.body));return Response.json({id:"message-1"});
+ }});
+ const call=(input,extra={})=>dispatchParentCheckout({...f,input,providerFor,lookupFor,receiptEmailFor,...extra});
+ await call(combinedRegInput);await call(verification);assert.equal(messages.length,0);
+ paid=true;assert.equal((await call(verification,{token:""})).http,401);assert.equal(messages.length,0);
+ assert.equal((await call(verification)).body.status,"PAYMENT_VERIFIED");
+ assert.equal(messages.length,1);assert.deepEqual(messages[0].to,["parent@example.com"]);assert.match(messages[0].text,/MYR 360\.00/);assert.ok(!messages[0].text.includes(combinedRegInput.name)&&!messages[0].text.includes(combinedRegInput.birthDate));
+ const delivery=JSON.parse(f.rows.get("SandboxBillingState/receipt-email-"+ref).stateJson);assert.equal(delivery.status,"provider-accepted");
+ const child=await call({action:"parent-student-recover"});assert.equal(child.body.status,"STUDENT_DETAILS_RECOVERED");
+ await call(verification);assert.equal(messages.length,1);assert.equal(posts,1);
+});
+test("REG2.7 email transport failure does not revoke payment or block automatic student finalization",async()=>{
+ const {sendInitialReceiptEmail}=await import("../src/backend/m1/initial-receipt-email.js");
+ const f=setup();let ref,attempts=0;
+ const providerFor=async()=>async x=>{ref=x;return {providerId:"test-1",checkoutUrl:url};};
+ const lookupFor=async()=>async()=>evidence(ref);
+ const receiptEmailFor=args=>sendInitialReceiptEmail({...args,db:f.db,crypto:f.crypto,clock:f.clock,configFor:async()=>({enabled:"1",recipient:"parent@example.com",sender:"sender@example.com",apiKey:"fixture-key"}),request:async()=>{attempts++;throw Error("fixture timeout");}});
+ const call=input=>dispatchParentCheckout({...f,input,providerFor,lookupFor,receiptEmailFor});
+ await call(combinedRegInput);assert.equal((await call(verification)).body.status,"PAYMENT_VERIFIED");
+ assert.equal((await call({action:"parent-student-recover"})).body.status,"STUDENT_DETAILS_RECOVERED");
+ assert.equal(attempts,1);assert.equal(JSON.parse(f.rows.get("SandboxBillingState/receipt-email-"+ref).stateJson).status,"reserved");
+});
