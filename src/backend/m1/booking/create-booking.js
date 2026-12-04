@@ -4,7 +4,7 @@ import {withBookingNotice} from "./booking-notices.js";
 // B2: same canonical aggregate, one CAS for booking and replay receipt. No new payment.
 import {createHash,randomUUID} from "node:crypto";
 import {createSchedulingRepository} from "./repository.js";
-import {slot,canBookSlot,businessDay} from "./policy.js";
+import {slot,canBookSlot,businessDay,isQaNoonSlot} from "./policy.js";
 import {bookingConflict} from "./booking-rules.js";
 import {effectiveEligibility} from "./automation-state.js";
 import {readInitialMembership} from "../membership-status.js";
@@ -16,6 +16,10 @@ const projection=b=>({bookingId:b.bookingId,day:b.day,startAt:b.startAt,endAt:b.
 export async function createParentBooking({input,db,crypto,clock,parentId,studentId,accountId,authority,staffAudit}){
  if(!exact(input,["action","day","hour","requestId"])||input.action!=="parent-booking-create"||typeof input.requestId!=="string"||! /^[a-zA-Z0-9_-]{16,128}$/.test(input.requestId))return reply(400,"INVALID_INPUT");
  let target;try{target=slot(input.day,input.hour,"robotics");}catch{return reply(400,"INVALID_SLOT");}
+ const temporary=isQaNoonSlot(input.day,input.hour,"robotics");
+ // The one-off current-hour booking is staff-only; never expose a new student self-booking rule.
+ if(temporary&&!staffAudit)return reply(400,"INVALID_SLOT");
+ const bookable=now=>canBookSlot(target,now,{walkIn:temporary});
  const repo=createSchedulingRepository({db,clock:clock.now});
  const key=hash([parentId,input.requestId]),fingerprint=hash(["book",studentId,null,null,input.day,input.hour,"robotics"]);
  async function owns(){
@@ -41,14 +45,14 @@ export async function createParentBooking({input,db,crypto,clock,parentId,studen
    const now=clock.now(),eligibility=effectiveEligibility(s,{childId:studentId,parentId},{membership:membership.status==="active"?"active":"inactive",deposit:"clear"},now);
    if(eligibility.membership!=="active"||target.endAt>membership.expiresAt)return reply(403,"MEMBERSHIP_REQUIRED");
    if(eligibility.deposit!=="clear")return reply(403,"DEPOSIT_REQUIRED");
-   if((!canBookSlot(target,now)||!withinCentreHours(s,target)))return reply(400,"INVALID_SLOT");
+   if((!bookable(now)||!withinCentreHours(s,target)))return reply(400,"INVALID_SLOT");
    const conflict=bookingConflict(s,target,studentId,now);if(conflict)return reply(409,conflict);
    if(!await owns())return reply(401,"NOT_AUTHORIZED");
    const final=await readInitialMembership({db,crypto,clock,studentId,accountId});
    if(!await owns())return reply(401,"NOT_AUTHORIZED");
    const at=clock.now();
    if(final.status!=="active"||at>=final.expiresAt||target.endAt>final.expiresAt)return reply(403,"MEMBERSHIP_REQUIRED");
-   if(at<now||businessDay(at)!==businessDay(now)||(!canBookSlot(target,at)||!withinCentreHours(s,target)))return reply(409,"SLOT_CHANGED");
+   if(at<now||businessDay(at)!==businessDay(now)||(!bookable(at)||!withinCentreHours(s,target)))return reply(409,"SLOT_CHANGED");
    const finalEligibility=effectiveEligibility(s,{childId:studentId,parentId},{membership:"active",deposit:"clear"},at);
    if(finalEligibility.membership!=="active")return reply(403,"MEMBERSHIP_REQUIRED");
    if(finalEligibility.deposit!=="clear")return reply(403,"DEPOSIT_REQUIRED");
