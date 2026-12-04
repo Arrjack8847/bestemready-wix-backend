@@ -1,4 +1,5 @@
 import {dispatchAdminAttendance} from "../src/backend/m1/admin-attendance.js";
+import {dispatchAdminClassroom} from "../src/backend/m1/admin-classroom.js";
 import {createAuthCrypto} from "../src/backend/m1/parent-auth/secure-auth-transport.js";
 import {initialMembershipEnd} from "../src/backend/m1/initial-membership.js";
 import {test} from "node:test";import assert from "node:assert/strict";import {registerStudent} from "../src/backend/m1/student-registration.js";import {createNicknameIdentity as realNicknameIdentity} from "../src/backend/m1/student-nickname-auth.js";
@@ -334,4 +335,63 @@ test("CI8 manual attendance and code check-in share the real learning authorizat
   f.time.value+=60000;assert.equal((await call(start)).body.endsAt,endAt);assert.equal((await repo.read()).state.learning[0].startedAt,startedAt);
   f.time.value=endAt;assert.equal((await call(level)).body.status,"LEARNING_SESSION_REQUIRED");assert.equal((await call(start)).body.ok,false);
  }
+});
+
+test("CI-N10 full classroom lifecycle: real PIN booking, shared code, staff learning approval, checkout and expiry",async()=>{
+ const f=setup(),day="2026-12-04",startAt=Date.parse(day+"T10:00:00+08:00"),endAt=startAt+3600000;
+ f.time.value=startAt-1800000;
+ const auth=realNicknameIdentity(f),students=[];
+ for(const [nickname,pin] of [["ClassroomAlpha","394827"],["ClassroomBeta","739482"],["ClassroomGuest","628493"]]){
+  assert.equal((await registerStudent({...f,input:registration(nickname,pin)})).http,201);
+  const a=(await auth.dispatch(login(nickname,pin))).body;assert.equal(a.status,"VERIFIED");students.push(a);
+  f.rows.set("Children/"+a.student.id,{childId:a.student.id,parentId:"qa-j2-"+"a".repeat(64),accountStatus:"preview-test",stateVersion:"a".repeat(32),name:nickname});
+ }
+ grantTestMembership(f);
+ const [a,b,guest]=students,call=(s,input)=>auth.dispatch(input,s.studentToken),bookings=[];
+ const repo=createSchedulingRepository({db:f.db,clock:f.clock.now});
+ for(const [index,s] of [a,b].entries()){
+  const cmd={action:"nickname-booking-create",day,hour:10,requestId:"ci-n10-booking-000"+index};
+  const r=await call(s,cmd);assert.equal(r.http,200,JSON.stringify(r.body));assert.deepEqual((await call(s,cmd)).body,r.body);bookings.push(r.body.booking.bookingId);
+ }
+ assert.equal((await repo.read()).state.bookings.length,2);
+ f.time.value=startAt+1000;
+ const staff={staffId:"staff-preview-owner",version:"v1",permissions:["schedule:attendance"]},admin={...f,resolveStaff:async()=>staff};
+ const classroom=input=>dispatchAdminClassroom({...admin,input});
+ const opened=await classroom({action:"classroom-open",startAt});assert.equal(opened.status,"CLASSROOM_OPEN");
+ const issued=await classroom({action:"classroom-issue",sessionId:opened.session.id,expectedGeneration:0});assert.equal(issued.status,"CLASSROOM_CODE_ISSUED");
+ const join={action:"nickname-classroom-join",code:issued.code},level={action:"nickname-project-access",target:{kind:"level",level:1}},start={action:"nickname-learning-start"};
+ assert.equal((await call(guest,join)).body.status,"CLASSROOM_BOOKING_REQUIRED");
+ for(const [index,s] of [a,b].entries()){
+  assert.equal((await call(s,level)).body.status,"LEARNING_SESSION_REQUIRED");
+  const r=await call(s,join);assert.equal(r.body.status,"CHECKED_IN",JSON.stringify(r.body));assert.equal(r.body.bookingId,bookings[index]);
+  assert.deepEqual((await call(s,join)).body,r.body);
+ }
+ const roster=await classroom({action:"classroom-status"});assert.equal(roster.status,"ADMIN_CLASSROOM");assert.equal(roster.items.length,2);assert.ok(roster.items.every(x=>x.status==="attended"&&x.checkedInAt!==null));
+ assert.equal((await repo.read()).state.n5.length,2);
+ assert.equal((await classroom({action:"classroom-close",sessionId:opened.session.id})).status,"CLASSROOM_CLOSED");
+ for(const [index,s] of [a,b].entries()){
+  assert.equal((await call(s,start)).body.ok,false);
+  const booking=(await repo.read()).state.bookings.find(x=>x.bookingId===bookings[index]);
+  assert.equal((await dispatchAdminLearning({...admin,input:{action:"authorize-learning",bookingId:booking.bookingId,revision:booking.revision}})).status,"LEARNING_AUTHORIZED");
+  assert.equal((await call(s,{action:"nickname-learning-status"})).body.status,"LEARNING_READY");
+  assert.equal((await call(s,level)).body.status,"LEARNING_SESSION_REQUIRED");
+  const running=await call(s,start);assert.equal(running.body.status,"LEARNING_RUNNING");assert.equal(running.body.endsAt,endAt);
+  assert.equal((await call(s,level)).body.status,"PROJECT_ACCESS_GRANTED");
+ }
+ const finish={action:"nickname-progress-save",course:"robot",event:{kind:"finish",mode:"learning",projectId:"funny-cat"}};
+ assert.equal((await call(a,finish)).http,200);
+ f.time.value+=60000;
+ const ba=(await repo.read()).state.bookings.find(x=>x.bookingId===bookings[0]);
+ const out={action:"check-out",bookingId:ba.bookingId,revision:ba.revision,requestId:"ci-n10-checkout-0001",reason:"Student left the classroom"};
+ const checkedOut=await dispatchAdminAttendance({...admin,input:out});assert.equal(checkedOut.status,"ATTENDANCE_RECORDED");assert.deepEqual(await dispatchAdminAttendance({...admin,input:out}),checkedOut);
+ assert.equal((await call(a,level)).body.status,"LEARNING_SESSION_REQUIRED");
+ assert.equal((await call(a,start)).body.ok,false);
+ assert.equal((await call(b,level)).body.status,"PROJECT_ACCESS_GRANTED");
+ assert.equal((await call(b,start)).body.endsAt,endAt);
+ f.time.value=endAt;
+ assert.equal((await call(b,level)).body.status,"LEARNING_SESSION_REQUIRED");assert.equal((await call(b,start)).body.ok,false);
+ const saved=await call(a,{action:"nickname-progress-read"});assert.equal(saved.http,200);assert.ok(saved.body.courses[0].completedLessonIds.includes("funny-cat"));
+ const state=(await repo.read()).state;
+ assert.equal(state.n5.filter(x=>x.kind==="verified-check-in").length,2);assert.equal(state.n5.filter(x=>x.kind==="checkout").length,1);
+ assert.equal(state.learning.length,2);assert.equal(state.bookings.find(x=>x.bookingId===ba.bookingId).bookingStatus,"checked-out");
 });
