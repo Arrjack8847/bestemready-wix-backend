@@ -71,8 +71,8 @@ export function createClassroomEngine({repository,resolveStaff,clock=Date.now,ne
      if(!id(candidate)||rows.some(r=>r.id===candidate))return fail("CLASSROOM_UNAVAILABLE");
      result={id:candidate,day,startAt,endAt,openedAt:at,closedAt:null,staffId:original.staffId};
      if(codeFor){const d=codeFor(candidate,[]);display=d.plain;result.codeState={issuedAt:at,digests:[d.digest]};}
-     // Retain only current/future rows; expired sessions grant no access.
-     next=[...rows.filter(r=>r.endAt>at&&r.startAt!==startAt),result];
+     // SC5: keep bounded recent lifecycle receipts for reconciliation, never for access.
+     next=[...rows.filter(r=>r.startAt!==startAt).sort((a,b)=>b.startAt-a.startAt).slice(0,9),result];
      }
     }else{
      const existing=rows.find(r=>r.id===command.sessionId);
