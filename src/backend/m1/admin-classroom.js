@@ -30,8 +30,10 @@ export async function dispatchAdminClassroom({input,db,clock,resolveStaff,member
    const attended=audit.find(a=>a.bookingId===b.bookingId&&["manual-attendance","verified-check-in"].includes(a.kind));
    return {bookingId:b.bookingId,studentId:b.childId,name,status:b.bookingStatus,checkedInAt:attended?.at??null};
   }));
-  const fresh=await repository.read(),observedAt=clock.now();
-  if(!await currentActor())return fail("ADMIN_ACCESS_REQUIRED");
+  // Independent final authority checks run concurrently; neither is removed.
+  const [fresh,verifiedActor]=await Promise.all([repository.read(),currentActor()]);
+  const observedAt=clock.now();
+  if(!verifiedActor)return fail("ADMIN_ACCESS_REQUIRED");
   if(fresh.version!==snap.version||observedAt<now||businessDay(observedAt)!==day||Math.floor((observedAt-dayStart(day))/HOUR)!==hour)return fail("CLASSROOM_CHANGED");
   return {ok:true,status:"ADMIN_CLASSROOM",observedAt,slot:currentSlot?{startAt:currentSlot.startAt,endAt:currentSlot.endAt}:null,session:r?classroomSummary(r):null,items};
  }catch{return fail("CLASSROOM_UNAVAILABLE");}
