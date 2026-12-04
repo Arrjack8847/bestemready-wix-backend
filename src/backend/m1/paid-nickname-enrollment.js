@@ -23,9 +23,8 @@ export async function enrollPaidNickname({input,payment,db,crypto,clock,authorit
   try{await db.insert(collection,id,record);}catch{}
   return await readBack();
  }
- let bound=await read();
+ let [bound,old]=await Promise.all([read(),db.get(A,accountId)]);
  if(bound&&bound.accountId!==accountId)return reply(409,"STUDENT_ALREADY_ENROLLED");
- let old=await db.get(A,accountId);
  if(old&&old.studentId!==childId)return reply(409,"NICKNAME_TAKEN");
  if(!bound){
   if(old)return reply(409,"RECONCILIATION_REQUIRED");

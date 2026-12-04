@@ -127,7 +127,8 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
   const sessions=createPreviewSessionAccess({store:db,crypto,clock,accountType:"parent-test"});
   async function authority(){
    const a=await sessions.resolveIdentity(token);if(!a)return null;
-   const p="qa-j2-"+a.accountId,record=await db.get("Parents",p),consent=await db.get("PrivacyConsents",p+"-consent");
+   const p="qa-j2-"+a.accountId;
+   const [record,consent]=await Promise.all([db.get("Parents",p),db.get("PrivacyConsents",p+"-consent")]);
    if(record?.parentId!==p||record.accountStatus!=="preview-test"||record.emailVerified!==true||record.email!==p+"@example.invalid"||ref(consent?.parentId)!==p||consent.noticeVersion!==NOTICE_VERSION||!Number.isFinite(epoch(consent.acceptedAt))||epoch(consent.acceptedAt)>clock.now())return null;
    return (await sessions.resolveIdentity(token))?.accountId===a.accountId?p:null;
   }
@@ -248,9 +249,8 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    // One provider payment may satisfy at most one enrollment. Durable claim survives CAS conflicts.
    const claimKey="p6-"+crypto.identityDigest("m1-p6-payment-binding",evidence.paymentId);
    const binding={scope:"m1-p6-payment-binding",parentId,reference:p.reference,providerId:p.providerId,paymentId:evidence.paymentId,amountMinor:36000,currency:"MYR"};
-   const claim=await db.get(C,claimKey);
-   if(!claim)await db.insert(C,claimKey,encode(binding));
-   const confirmed=await db.get(C,claimKey);
+   let confirmed=await db.get(C,claimKey);
+   if(!confirmed){try{await db.insert(C,claimKey,encode(binding));}catch{}confirmed=await db.get(C,claimKey);}
    if(confirmed?.environment!=="sandbox-qa"||typeof confirmed.stateVersion!=="string"||Object.entries(binding).some(([k,v])=>JSON.parse(confirmed.stateJson)[k]!==v))return reply(409,"PAYMENT_REVIEW_REQUIRED");
    async function deliverReceipt(){
     if(!receiptEmailFor)return;
@@ -274,7 +274,8 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    }
    async function completeVerified(record,row){
     if(record.registrationDigest){
-     const finalized=await finalizeCombined(record);
+     const existing=await recoverPaidStudentDetails({payment:record,db,crypto,clock,authority});
+     const finalized=existing.http===200?existing:await finalizeCombined(record);
      if(finalized?.http!==200){
       // Payment stays verified even if student storage needs reconciliation.
       if(recoveringStudent||checkingNickname||enrollment)return finalized;
@@ -294,7 +295,9 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
       await db.replaceIfVersion(C,key,old.stateVersion,encode({...p,receipt}));
      }catch{console.warn("M1_RECEIPT_BACKFILL_UNCONFIRMED");}
     }
-    await deliverReceipt();
+    // Receipt delivery is driven by explicit payment verification, not credential enrollment.
+    // The verified receipt and its durable delivery reservation remain intact.
+    if(!enrollment&&!checkingNickname&&!recoveringStudent)await deliverReceipt();
     return await completeVerified(p,old);
    }
    const {terminalProof:discardedProof,...verifiedBase}=p;

@@ -21,15 +21,17 @@ export async function activateInitialMembership({db,crypto,clock,authority,payme
  const key="membership-m1-"+crypto.identityDigest(scope,childId);
  const identity={scope,environment:"sandbox",studentId:childId,parentId,accountId,paymentId:payment.paymentId,providerId:payment.providerId,reference:payment.reference,course:"robot",amountMinor:36000,currency:"MYR"};
  // Verify durable payment, child and account bindings rather than trust caller-selected IDs.
- for(const [k,expected] of [
+ const checks=[
  ["p6-"+crypto.identityDigest("m1-p6-payment-binding",payment.paymentId),{scope:"m1-p6-payment-binding",parentId,reference:payment.reference,providerId:payment.providerId,paymentId:payment.paymentId,amountMinor:36000,currency:"MYR"}],
  ["p7-"+crypto.identityDigest("m1-p7-student-enrollment",payment.reference),{scope:"m1-p7-student-enrollment",parentId,reference:payment.reference,providerId:payment.providerId,paymentId:payment.paymentId,childId}],
  ["p8-"+crypto.identityDigest("m1-p8-student-nickname",childId),{scope:"m1-p8-student-nickname",parentId,reference:payment.reference,paymentId:payment.paymentId,childId,accountId}]
- ]){
-  const r=await db.get(C,k);if(!r||r.environment!=="sandbox-qa"||typeof r.stateVersion!=="string")return fail(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
+ ];
+ const [bindings,account,initialGrant]=await Promise.all([Promise.all(checks.map(([k])=>db.get(C,k))),db.get("M1StudentAccounts",accountId),db.get(C,key)]);
+ for(let i=0;i<checks.length;i++){
+  const r=bindings[i],expected=checks[i][1];
+  if(!r||r.environment!=="sandbox-qa"||typeof r.stateVersion!=="string")return fail(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
   const b=JSON.parse(r.stateJson);if(Object.entries(expected).some(([k,v])=>b[k]!==v))return fail(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
  }
- const account=await db.get("M1StudentAccounts",accountId);
  if(account?.studentId!==childId||account.accountStatus!=="preview-test")return fail(409,"MEMBERSHIP_RECONCILIATION_REQUIRED");
  function decode(row){
   if(!row||row.environment!=="sandbox-qa"||typeof row.stateVersion!=="string")return null;
@@ -37,7 +39,7 @@ export async function activateInitialMembership({db,crypto,clock,authority,payme
   if(Object.entries(identity).some(([k,v])=>record[k]!==v)||record.status!=="active"||!Number.isSafeInteger(record.activatedAt)||record.activatedAt<payment.verifiedAt||record.activatedAt>clock.now()||record.expiresAt!==initialMembershipEnd(record.activatedAt))return null;
   return record;
  }
- let saved=await db.get(C,key);
+ let saved=initialGrant;
  if(!saved){
   if(await authority()!==parentId)return fail(401,"NOT_AUTHORIZED");
   const activatedAt=clock.now(),record={...identity,status:"active",activatedAt,expiresAt:initialMembershipEnd(activatedAt)};
