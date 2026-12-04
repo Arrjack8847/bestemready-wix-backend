@@ -13,17 +13,27 @@ export async function savePaidStudentDetails({input,payment,db,crypto,clock,auth
  const inputDigest=crypto.identityDigest("m1-p7-child-details-"+parentId,JSON.stringify([name.toLowerCase(),year]));
  const binding={scope,parentId,reference:payment.reference,providerId:payment.providerId,paymentId:payment.paymentId,childId,inputDigest};
  const read=async()=>{const r=await db.get(C,key);if(!r)return null;const p=JSON.parse(r.stateJson);if(r.environment!=="sandbox-qa"||typeof r.stateVersion!=="string"||Object.entries(binding).some(([k,v])=>k!=="inputDigest"&&p[k]!==v))throw Error("ENROLLMENT_BINDING_INVALID");return p;};
- // Reserve the one child before any creation. A retry of the same details resumes a partially completed write.
- if(!await read()){if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");await db.insert(C,key,{environment:"sandbox-qa",stateVersion:crypto.newVersion(),stateJson:JSON.stringify(binding)});}
- const saved=await read();
+ // An insert may commit even if its response is lost. Read the same deterministic key
+ // once after an uncertain outcome; never issue a second insert in this invocation.
+ const insertThenRead=async(collection,id,data,readBack)=>{
+  try{await db.insert(collection,id,data);}catch{
+   try{return await readBack();}catch{return null;}
+  }
+  return await readBack();
+ };
+ // Reserve one child before creation; an identical retry resumes the existing binding.
+ let saved=await read();
+ if(!saved){
+  if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
+  saved=await insertThenRead(C,key,{environment:"sandbox-qa",stateVersion:crypto.newVersion(),stateJson:JSON.stringify(binding)},read);
+ }
  if(!saved)return reply(409,"RECONCILIATION_REQUIRED");
  if(saved.inputDigest!==inputDigest)return reply(409,"STUDENT_DETAILS_CONFLICT");
  const matches=r=>r&&r.childId===childId&&ref(r.parentId)===parentId&&r.accountStatus==="preview-test"&&typeof r.stateVersion==="string"&&typeof r.name==="string"&&r.name.toLowerCase()===name.toLowerCase()&&r.birthYear===year;
  let child=await db.get("Children",childId);
  if(!child){
   if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
-  await db.insert("Children",childId,{childId,parentId,name,birthYear:year,accountStatus:"preview-test",createdAt:{$date:new Date(clock.now()).toISOString()},stateVersion:crypto.newVersion()});
-  child=await db.get("Children",childId);
+  child=await insertThenRead("Children",childId,{childId,parentId,name,birthYear:year,accountStatus:"preview-test",createdAt:{$date:new Date(clock.now()).toISOString()},stateVersion:crypto.newVersion()},()=>db.get("Children",childId));
  }
  if(!matches(child))return reply(409,"RECONCILIATION_REQUIRED");
  if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
