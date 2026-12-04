@@ -10,6 +10,7 @@ import {canBookSlot} from "./policy.js";
 import {codes} from "./checkin-state.js";
 import {staffAudit} from "./staff-state.js";
 import {learningRows} from "./learning-state.js";
+import {withLearningAudit} from "./learning-audit.js";
 import {revokeCheckin} from "./checkin-service.js";
 const fail=status=>({ok:false,status});
 const key=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
@@ -26,7 +27,21 @@ const current=(b,now)=>b.activity==="robotics"&&now>=b.startAt&&now<b.endAt&&["b
 export function createClassroomJoin({repository,resolveStudent,readOwner,readEligibility,rate,secret,passSecret,clock=Date.now,newId=randomUUID}){
  if(!key(secret)||!key(passSecret))throw Error("CLASSROOM_JOIN_DISABLED");
  const mac=(purpose,...v)=>createHmac("sha256",Buffer.from(passSecret,"hex")).update(JSON.stringify([purpose,...v])).digest("hex");
- async function join(plain){
+ // LS9.2: prepare learning in the same scheduling CAS as attendance.
+ function prepareLearning(state,b,revision,validUntil,at){
+  const previous=learningRows(state).find(x=>x.bookingId===b.bookingId);
+  if(previous&&(previous.passRevision!==revision||previous.endedAt!==null||previous.endsAt!==null&&previous.endsAt<=at))return {state,endsAt:null};
+  if(previous?.startedAt!=null)return {state,endsAt:Math.min(previous.endsAt,validUntil)};
+  const endsAt=Math.min(at+3600000,validUntil,b.endAt);
+  if(endsAt<=at)return {state,endsAt:null};
+  const next=previous?{...previous,startedAt:at,endsAt}:{bookingId:b.bookingId,passRevision:revision,staffId:"staff-system-checkin-auto",authorizedAt:at,startedAt:at,endsAt,endedAt:null};
+  const proposed={...state,learning:[...learningRows(state).filter(x=>x.bookingId!==b.bookingId),next]};
+  return {state:previous?proposed:withLearningAudit(proposed,{bookingId:b.bookingId,revision,staffId:next.staffId,at,kind:"authorize-learning"}),endsAt};
+ }
+ function receipt(b,validUntil,endsAt,version){
+  return {ok:true,status:"CHECKED_IN",bookingId:b.bookingId,validUntil,...(endsAt>clock()?{learningWindow:{endsAt,version}}:{})};
+ }
+ async function join(plain,{activateLearning=false}={}){
   if(typeof plain!=="string"||!/^\d{6}$/.test(plain))return fail("INVALID_INPUT");
   try{
    const a=await resolveStudent();if(!validActor(a))return fail("STUDENT_AUTH_REQUIRED");
@@ -93,31 +108,39 @@ export function createClassroomJoin({repository,resolveStudent,readOwner,readEli
     }
     if(existing){
      if(active.memberUntil!==final.validUntil||at>=active.validUntil)return fail("CLASSROOM_STAFF_REQUIRED");
-     if((await repository.read()).version!==snap.version)continue;
+     const prepared=activateLearning?prepareLearning(s,b,b.revision,active.validUntil,at):{state:s,endsAt:null};
+     let version=snap.version;
+     if(prepared.state!==s){
+      const saved=await repository.compareAndSet(snap.version,prepared.state);
+      if(saved.status==="conflict")continue;
+      if(saved.status!=="committed")return fail("COMMIT_UNCONFIRMED");
+      version=saved.version;
+     }else if((await repository.read()).version!==snap.version)continue;
      if(clock()>=active.validUntil)return fail("CLASSROOM_CHANGED");
-     return {ok:true,status:"CHECKED_IN",bookingId:b.bookingId,validUntil:active.validUntil};
+     return receipt(b,active.validUntil,prepared.endsAt,version);
     }
     if(!classroomCodeMatches({state:s,now:at,sessionId:r.id,plain,secret}))return fail("CLASSROOM_CODE_REFUSED");
     if(recovery){
      if(active.memberUntil!==final.validUntil||at>=active.validUntil||learning?.endsAt!=null&&at>=learning.endsAt)return fail("CLASSROOM_STAFF_REQUIRED");
-     // The CAS replaces only the session binding. No new attendance, seat,
-     // learning row, grant lifetime or deadline is created by recovery.
+     // Recovery preserves an existing learning deadline and may activate an older unstarted pass.
      const next={...s,checkins:codes(s).map(x=>x.id===active.id?{...x,sessionDigest}:x)};
-     const saved=await repository.compareAndSet(snap.version,next);
+     const prepared=activateLearning?prepareLearning(next,b,b.revision,active.validUntil,at):{state:next,endsAt:null};
+     const saved=await repository.compareAndSet(snap.version,prepared.state);
      if(saved.status==="conflict")continue;
      if(saved.status!=="committed")return fail("COMMIT_UNCONFIRMED");
      if(clock()>=active.validUntil)return fail("CLASSROOM_CHANGED");
-     return {ok:true,status:"CHECKED_IN",bookingId:b.bookingId,validUntil:active.validUntil};
+     return receipt(b,active.validUntil,prepared.endsAt,saved.version);
     }
     const grantId=newId(),revision=newId(),validUntil=Math.min(b.endAt,final.validUntil);
     const row={id:grantId,bookingId:b.bookingId,bookingRevision:b.revision,childId:b.childId,parentId:b.parentId,day:b.day,digest:mac("classroom-pass-v1",grantId,r.id,b.bookingId),issuedAt:at,expiresAt:Math.min(at+300000,b.endAt),attempts:1,status:"redeemed",claimId:null,issuerId:r.staffId,grantRevision:revision,sessionDigest,validUntil,memberUntil:final.validUntil};
     const attended={...b,bookingStatus:"attended",revision,updatedAt:at};
     // The release and replacement attendance are persisted together only after code verification.
     const next={...s,bookings:walkIn?[...s.bookings,attended]:s.bookings.map(x=>x.bookingId===b.bookingId?attended:x),n5:[...staffAudit(s),...(walkIn?[{key:digest(["classroom-walk-in",r.id,b.bookingId]),fingerprint:digest([r.id,b.bookingId,b.childId]),bookingId:b.bookingId,childId:b.childId,actorId:r.staffId,kind:"walk-in",at,revision,reason:"Student joined using the shared classroom code"}]:[]),{key:digest(["classroom-checkin",grantId]),fingerprint:digest([r.id,b.bookingId,b.childId]),bookingId:b.bookingId,childId:b.childId,actorId:grantId,kind:"verified-check-in",at,revision,reason:""}],checkins:[...codes(s).map(x=>x.bookingId===b.bookingId?revokeCheckin(x):x),row]};
-    const saved=await repository.compareAndSet(snap.version,next);
+    const prepared=activateLearning?prepareLearning(next,attended,revision,validUntil,at):{state:next,endsAt:null};
+    const saved=await repository.compareAndSet(snap.version,prepared.state);
     if(saved.status==="conflict")continue;
     if(saved.status!=="committed")return fail("COMMIT_UNCONFIRMED");
-    return {ok:true,status:"CHECKED_IN",bookingId:b.bookingId,validUntil};
+    return receipt(b,validUntil,prepared.endsAt,saved.version);
    }
    return fail("CLASSROOM_CHANGED");
   }catch{return fail("CLASSROOM_UNAVAILABLE");}
