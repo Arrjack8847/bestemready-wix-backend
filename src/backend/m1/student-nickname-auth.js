@@ -89,7 +89,7 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
    }
    // M5: admit only an authenticated active membership. Repeat the check at each
    // existing service authorization checkpoint (including immediately before writes).
-   let refusal=null;
+   let refusal=null,accessWindow=null;
    const resolveActive=async()=>{
     const found=await readSession(token);
     if(!found){refusal=reply(401,"STUDENT_AUTH_REQUIRED");return null;}
@@ -99,6 +99,9 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
      if(!fresh||fresh.row.accountId!==found.row.accountId||fresh.account.studentId!==found.account.studentId){refusal=reply(401,"STUDENT_AUTH_REQUIRED");return null;}
      if(m.status!=="active"||clock.now()>=m.expiresAt){refusal=reply(403,m.status==="not_enrolled"?"MEMBERSHIP_REQUIRED":"MEMBERSHIP_EXPIRED");return null;}
      const l=await learning(false);if(!l.ok||l.status!=="LEARNING_RUNNING"){refusal=reply(403,"LEARNING_SESSION_REQUIRED");return null;}
+     // LS8.3: only the final server admission supplies the route display deadline.
+     const observedAt=clock.now(),endsAt=Math.min(m.expiresAt,l.endsAt,fresh.row.expiresAt);
+     accessWindow=Number.isSafeInteger(endsAt)&&endsAt>observedAt&&endsAt-observedAt<=7200000?{observedAt,endsAt}:null;
      return {role:"student",environment:"private-preview",studentId:found.account.studentId};
     }catch{refusal=reply(503,"MEMBERSHIP_UNAVAILABLE");return null;}
    };
@@ -163,8 +166,11 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
     return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="INVALID_INPUT"?400:409,body:result};
    }
    if(input?.action==="nickname-project-access"){
-    if(!exact(input,["action","target"])||!validAccessTarget(input.target))return reply(400,"INVALID_INPUT");
-    return await resolveFor(input.target)()?reply(200,"PROJECT_ACCESS_GRANTED"):refusal??reply(403,"STUDENT_AUTH_REQUIRED");
+    const includeDeadline=input.includeDeadline===true;
+    if(!(exact(input,["action","target"])||includeDeadline&&exact(input,["action","target","includeDeadline"]))||!validAccessTarget(input.target))return reply(400,"INVALID_INPUT");
+    if(!await resolveFor(input.target)())return refusal??reply(403,"STUDENT_AUTH_REQUIRED");
+    if(includeDeadline&&!accessWindow)return reply(403,"LEARNING_SESSION_REQUIRED");
+    return reply(200,"PROJECT_ACCESS_GRANTED",includeDeadline?accessWindow:{});
    }
    if(["nickname-quiz-start","nickname-quiz-submit"].includes(input?.action)){
     const r=await createQuizService({db,resolveStudent:resolveFor({kind:"quiz",projectId:input.projectId}),rate,clock:clock.now,newVersion:crypto.newVersion})(input);
