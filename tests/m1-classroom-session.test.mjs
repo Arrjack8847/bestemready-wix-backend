@@ -37,3 +37,19 @@ test("SC1 explicit replacement is recoverable and old code stops working",async(
 test("SC1 never discloses code after an unconfirmed write",async()=>{
  const f=fixture(true);f.mode("unconfirmed");assert.deepEqual(await f.e.open(f.actor,start),{ok:false,status:"COMMIT_UNCONFIRMED"});assert.equal(f.state().classroomSessions,undefined);
 });
+
+test("SC5 automatic expiry requires no write and later opening preserves recent receipt",async()=>{
+ const f=fixture(true),a=await f.e.open(f.actor,start);
+ f.at(start+hour);assert.equal(activeClassroom(f.state(),start+hour),null);assert.equal(f.commits(),1);
+ assert.equal(classroomCodeMatches({state:f.state(),now:start+hour,sessionId:a.session.id,plain:a.code,secret:f.secret}),false);
+ assert.equal((await f.codeEngine.issue(f.actor,{sessionId:a.session.id,expectedGeneration:1})).status,"CLASSROOM_NOT_CURRENT");
+ const b=await f.e.open(f.actor,start+hour);assert.equal(b.status,"CLASSROOM_OPEN");assert.equal(f.state().classroomSessions.length,2);
+ assert.equal(activeClassroom(f.state(),start+hour).id,b.session.id);
+ assert.equal(classroomCodeMatches({state:f.state(),now:start+hour,sessionId:a.session.id,plain:a.code,secret:f.secret}),false);
+});
+test("SC5 early close immediately invalidates code without touching attendance",async()=>{
+ const f=fixture(true),a=await f.e.open(f.actor,start);f.at(start+60000);
+ const before=f.state().bookings;const closed=await f.e.close(f.actor,a.session.id);assert.equal(closed.session.closedAt,start+60000);
+ assert.deepEqual(f.state().bookings,before);assert.equal(classroomCodeMatches({state:f.state(),now:start+60000,sessionId:a.session.id,plain:a.code,secret:f.secret}),false);
+ assert.deepEqual(await f.e.close(f.actor,a.session.id),closed);assert.equal(f.commits(),2);
+});
