@@ -18,7 +18,8 @@ import {studentFinalAssessment} from "./final-assessment.js";
 import {readProjectAccess,validAccessTarget} from "./project-access.js";
 import {readLevelProgress} from "./level-progression.js";
 import {studentLearning} from "./learning-session.js";
-import {checkinContext} from "./admin-checkins.js";
+import {checkinContext,classroomCodeSecret} from "./admin-checkins.js";
+import {createClassroomStudentEngine} from "./booking/classroom-student.js";
 import {readBookingHistory} from "./booking/booking-notices.js";
 import {readUpcomingBookings} from "./booking/upcoming-bookings.js";
 // S2 independent QA sessions. Reuses S1 account authority and existing student crypto.
