@@ -39,3 +39,20 @@ export async function savePaidStudentDetails({input,payment,db,crypto,clock,auth
  if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
  return reply(200,"STUDENT_DETAILS_SAVED",{student:{id:childId,name:child.name,birthYear:year}});
 }
+
+
+// REG 1.5.1: recover the exact existing paid child using only server-derived identities.
+export async function recoverPaidStudentDetails({payment,db,crypto,clock,authority}){
+ const parentId=payment?.parentId;
+ if(payment?.status!=="verified"||payment.amountMinor!==36000||payment.currency!=="MYR"||!/^qa-j2-[a-f0-9]{64}$/.test(parentId??"")||typeof payment.paymentId!=="string"||await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
+ const childId="qa-j2-"+crypto.identityDigest("m1-p7-paid-child",payment.reference);
+ const claim=await db.get(C,"p6-"+crypto.identityDigest("m1-p6-payment-binding",payment.paymentId));
+ const binding=await db.get(C,"p7-"+crypto.identityDigest(scope,payment.reference));
+ const valid=(row,expected)=>row?.environment==="sandbox-qa"&&typeof row.stateVersion==="string"&&Object.entries(expected).every(([k,v])=>JSON.parse(row.stateJson)[k]===v);
+ if(!valid(claim,{scope:"m1-p6-payment-binding",parentId,reference:payment.reference,providerId:payment.providerId,paymentId:payment.paymentId,amountMinor:36000,currency:"MYR"}))return reply(409,"RECONCILIATION_REQUIRED");
+ const child=await db.get("Children",childId);
+ if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
+ if(!binding&&!child)return reply(409,"STUDENT_DETAILS_REQUIRED");
+ if(!valid(binding,{scope,parentId,reference:payment.reference,providerId:payment.providerId,paymentId:payment.paymentId,childId})||!child||child.childId!==childId||ref(child.parentId)!==parentId||child.accountStatus!=="preview-test"||typeof child.stateVersion!=="string"||!validName(child.name)||!Number.isInteger(child.birthYear)||child.birthYear<1900||child.birthYear>new Date(clock.now()).getUTCFullYear()||JSON.parse(binding.stateJson).inputDigest!==crypto.identityDigest("m1-p7-child-details-"+parentId,JSON.stringify([child.name.toLowerCase(),child.birthYear])))return reply(409,"RECONCILIATION_REQUIRED");
+ return reply(200,"STUDENT_DETAILS_RECOVERED",{student:{id:childId,name:child.name,birthYear:child.birthYear}});
+}

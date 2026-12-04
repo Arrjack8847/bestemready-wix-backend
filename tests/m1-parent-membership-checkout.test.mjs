@@ -333,3 +333,16 @@ test("REG 1.4 storage read failure returns a safe registration-specific diagnost
  assert.equal((await dispatchParentCheckout({...f,input:details,lookupFor})).body.status,"STUDENT_DETAILS_SAVED");
  assert.equal([...f.rows.keys()].filter(k=>k.startsWith("Children/")).length,1);
 });
+
+
+test("REG 1.5.1 recovers existing paid student without writes, refuses missing or conflicting binding and unauthorized requests",async()=>{
+ const f=setup();let ref,posts=0;const providerFor=async()=>async x=>{posts++;ref=x;return {providerId:"test-1",checkoutUrl:url};};let patch={};const lookupFor=async()=>async()=>evidence(ref,patch);
+ const recover={action:"parent-student-recover"},call=(input,extra={})=>dispatchParentCheckout({...f,input,lookupFor,providerFor,...extra});
+ await call(input);assert.equal((await call(recover)).body.status,"PAYMENT_VERIFICATION_REQUIRED");
+ await call(verification);assert.equal((await call(recover)).body.status,"STUDENT_DETAILS_REQUIRED");
+ const d=await call({action:"parent-student-details",name:"Test Student",birthYear:2015});assert.equal(d.body.status,"STUDENT_DETAILS_SAVED");
+ const before=JSON.stringify([...f.rows]);assert.deepEqual((await call(recover)).body,{ok:true,status:"STUDENT_DETAILS_RECOVERED",student:d.body.student});assert.equal(JSON.stringify([...f.rows]),before);assert.equal(posts,1);
+ assert.equal((await call(recover,{token:""})).http,401);assert.equal((await call({...recover,studentId:d.body.student.id})).http,400);
+ patch={payments:[{id:"payment-1",status:"succeeded",amount:360,currency:"MYR",refunded_amount:10}]};assert.equal((await call(recover)).body.status,"PAYMENT_REVIEW_REQUIRED");patch={};
+ f.rows.get("Children/"+d.body.student.id).birthYear=2016;assert.equal((await call(recover)).body.status,"RECONCILIATION_REQUIRED");
+});

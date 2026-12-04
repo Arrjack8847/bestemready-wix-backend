@@ -11,7 +11,7 @@ import {readMembershipHistory} from "./membership-status.js";
 // P5-P6 initial enrollment only; no student membership activation or recurring mandate.
 import {dispatchMembershipRenewal} from "./membership-renewal.js";
 import {enrollPaidNickname} from "./paid-nickname-enrollment.js";
-import {savePaidStudentDetails} from "./paid-student-details.js";
+import {savePaidStudentDetails,recoverPaidStudentDetails} from "./paid-student-details.js";
 import {validateEnrollmentPayment,terminalUnpaidHistory} from './parent-payment-verification.js';
 import {createPreviewSessionAccess} from "./parent-auth/preview-otp.js";
 import {NOTICE_VERSION} from "./parent-auth/family-preview.js";
@@ -101,7 +101,8 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
   const renewal=["parent-renewal-status","parent-renewal-create","parent-renewal-verify"].includes(input?.action);
   const details=input?.action==="parent-student-details";
   const enrollment=input?.action==="parent-student-enroll";
-  const verifying=input?.action==="parent-payment-verify"||details||enrollment;
+  const recoveringStudent=input?.action==="parent-student-recover";
+  const verifying=input?.action==="parent-payment-verify"||details||enrollment||recoveringStudent;
   const statusOnly=input?.action==="parent-checkout-status"||verifying;
   if(!history&&!renewal&&(enrollment?!exact(input,["action","nickname","pin","confirmPin"]):details?!exact(input,["action","name","birthYear"]):statusOnly?!exact(input,["action"]):input?.action!=="parent-checkout-create"||!exact(input,["action","accepted","termsVersion"])||input.accepted!==true||input.termsVersion!==CHECKOUT_TERMS))return reply(400,"INVALID_INPUT");
   const sessions=createPreviewSessionAccess({store:db,crypto,clock,accountType:"parent-test"});
@@ -191,7 +192,8 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    // Fall through to the existing authenticated payment verification and durable claim.
   }
   if(verifying||(statusOnly&&decode(old)?.status==="verified")){
-   const p=decode(old);if(!p||p.status==="reserved")return (details||enrollment)?reply(409,"PAYMENT_VERIFICATION_REQUIRED"):await present(old);
+   const p=decode(old);if(recoveringStudent&&p?.status!=="verified")return reply(409,"PAYMENT_VERIFICATION_REQUIRED");
+   if(!p||p.status==="reserved")return (details||enrollment)?reply(409,"PAYMENT_VERIFICATION_REQUIRED"):await present(old);
    if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
    let observation;
    try{const lookup=await lookupFor();observation=await lookup(p.providerId);}catch{return reply(503,"PAYMENT_LOOKUP_UNAVAILABLE");}
@@ -206,8 +208,9 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
     if(fresh?.stateVersion!==next.stateVersion||!terminalProof(decode(fresh)))return reply(409,"RECONCILIATION_REQUIRED");
     return await present(fresh);
    }
-   if(!evidence.ok)return reply(evidence.status==="PAYMENT_PENDING"&&!details&&!enrollment?200:409,evidence.status,evidence.status==="PAYMENT_PENDING"?{amountMinor:36000,currency:"MYR",checkoutUrl:p.checkoutUrl}:{});
+   if(!evidence.ok)return reply(evidence.status==="PAYMENT_PENDING"&&!details&&!enrollment&&!recoveringStudent?200:409,evidence.status,evidence.status==="PAYMENT_PENDING"?{amountMinor:36000,currency:"MYR",checkoutUrl:p.checkoutUrl}:{});
    if(p.status==="verified"&&p.paymentId!==evidence.paymentId)return reply(409,"PAYMENT_REVIEW_REQUIRED");
+   if(recoveringStudent){try{return await recoverPaidStudentDetails({payment:p,db,crypto,clock,authority});}catch{return reply(503,"STUDENT_DETAILS_STORAGE_UNCONFIRMED");}}
    // One provider payment may satisfy at most one enrollment. Durable claim survives CAS conflicts.
    const claimKey="p6-"+crypto.identityDigest("m1-p6-payment-binding",evidence.paymentId);
    const binding={scope:"m1-p6-payment-binding",parentId,reference:p.reference,providerId:p.providerId,paymentId:evidence.paymentId,amountMinor:36000,currency:"MYR"};
