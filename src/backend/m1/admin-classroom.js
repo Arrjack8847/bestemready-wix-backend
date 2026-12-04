@@ -1,6 +1,6 @@
 // CI-N5: private QA staff classroom control and live roster projection.
 import {classroomContext} from "./admin-checkins.js";
-import {activeClassroom,classroomSummary} from "./booking/classroom-session.js";
+import {activeClassroom,classroomSummary,classroomSessions} from "./booking/classroom-session.js";
 import {createSchedulingRepository} from "./booking/repository.js";
 import {businessDay,dayStart,HOUR,POLICY,slot,isQaNoonSlot} from "./booking/policy.js";
 import {staffAudit} from "./booking/staff-state.js";
@@ -30,6 +30,14 @@ export async function dispatchAdminClassroom({input,db,clock,resolveStaff,member
   const bookings=currentSlot?snap.state.bookings.filter(b=>b.activity==="robotics"&&b.startAt===currentSlot.startAt&&b.endAt===currentSlot.endAt&&(b.bookingStatus!=="cancelled"||releases.has(b.bookingId))):[];
   const active=bookings.filter(b=>b.bookingStatus!=="cancelled");
   const capacity=currentSlot?{limit:capacityFor(snap.state,currentSlot),occupied:active.length+reservedOffers(snap.state,currentSlot)+extensionSeats(snap.state,currentSlot),available:remainingSeats(snap.state,currentSlot),reserved:active.filter(b=>["booked","held-unpaid"].includes(b.bookingStatus)).length,present:active.filter(b=>b.bookingStatus==="attended").length,released:bookings.length-active.length,graceEndsAt:r?Math.min(r.endAt,Math.max(r.startAt,r.openedAt)+15*60000):null}:null;
+  // SC5: reconciliation is a read-only projection, not a second attendance ledger.
+  const ended=classroomSessions(snap.state).filter(x=>x.closedAt!==null||x.endAt<=now).sort((a,b)=>b.startAt-a.startAt)[0];
+  let lastClosure=null;
+  if(ended){
+   const rows=snap.state.bookings.filter(b=>b.activity==="robotics"&&b.startAt===ended.startAt&&b.endAt===ended.endAt&&(b.bookingStatus!=="cancelled"||releases.has(b.bookingId)));
+   const attendedIds=new Set(audit.filter(a=>["verified-check-in","manual-attendance"].includes(a.kind)).map(a=>a.bookingId));
+   lastClosure={sessionId:ended.id,startAt:ended.startAt,endAt:ended.endAt,closedAt:ended.closedAt??ended.endAt,reason:ended.closedAt!==null&&ended.closedAt<ended.endAt?"manual":"expired",recorded:rows.filter(b=>attendedIds.has(b.bookingId)).length,unconfirmed:rows.filter(b=>["booked","held-unpaid"].includes(b.bookingStatus)).length,released:rows.filter(b=>releases.has(b.bookingId)).length,noShows:rows.filter(b=>b.bookingStatus==="no-show").length,excused:rows.filter(b=>b.bookingStatus==="excused").length};
+  }
   const children=new Map();
   const items=await Promise.all(bookings.map(async b=>{
    if(!children.has(b.childId))children.set(b.childId,db.get("Children",b.childId));
@@ -43,6 +51,6 @@ export async function dispatchAdminClassroom({input,db,clock,resolveStaff,member
   const observedAt=clock.now();
   if(!verifiedActor)return fail("ADMIN_ACCESS_REQUIRED");
   if(fresh.version!==snap.version||observedAt<now||businessDay(observedAt)!==day||Math.floor((observedAt-dayStart(day))/HOUR)!==hour)return fail("CLASSROOM_CHANGED");
-  return {ok:true,status:"ADMIN_CLASSROOM",observedAt,slot:currentSlot?{startAt:currentSlot.startAt,endAt:currentSlot.endAt}:null,session:r?classroomSummary(r):null,items,capacity};
+  return {ok:true,status:"ADMIN_CLASSROOM",observedAt,slot:currentSlot?{startAt:currentSlot.startAt,endAt:currentSlot.endAt}:null,session:r?classroomSummary(r):null,items,capacity,lastClosure};
  }catch{return fail("CLASSROOM_UNAVAILABLE");}
 }
