@@ -266,3 +266,27 @@ test("PF7 invalid progress fails closed even if membership is valid",async()=>{
  f.rows.set("M1StudentProgress/m1-"+a.student.id+"-robot",{invalid:true});
  const r=await auth.dispatch({action:"nickname-dashboard-read"},a.studentToken);assert.equal(r.http,503);assert.deepEqual(r.body,{ok:false,status:"PROGRESS_UNAVAILABLE"});
 });
+
+test("PF7 academic summary matches all four independent projections with one evidence and authentication bracket",async()=>{
+ const f=setup();await registerStudent({...f,input:registration("AcademicStudent","394827")});const auth=createNicknameIdentity(f),a=(await auth.dispatch(login("AcademicStudent","394827"))).body;
+ const get=f.db.get,counts={auth:0,evidence:0};f.db.get=async(c,k)=>{if(c==="M1StudentAccounts"||c==="M1StudentSessions")counts.auth++;else counts.evidence++;return get(c,k);};
+ const combined=await auth.dispatch({action:"nickname-academic-summary"},a.studentToken);
+ assert.equal(combined.http,200);assert.equal(combined.body.status,"ACADEMIC_SUMMARY");assert.deepEqual(counts,{auth:8,evidence:6});
+ counts.auth=0;counts.evidence=0;
+ for(const [action,field] of [["xp","xp"],["badges","badges"],["performance","analytics"],["recommendations","recommendations"]]){
+  const result=await auth.dispatch({action:"nickname-"+action},a.studentToken);assert.equal(result.http,200);assert.deepEqual(combined.body[field],result.body[field]);
+ }
+ assert.deepEqual(counts,{auth:32,evidence:24});
+ assert.equal((await auth.dispatch({action:"nickname-academic-summary",studentId:a.student.id},a.studentToken)).http,400);
+ assert.equal((await auth.dispatch({action:"nickname-academic-summary"})).http,401);
+});
+test("PF7 academic summary rejects logout during evidence reads without leaking projections",async()=>{
+ const f=setup();await registerStudent({...f,input:registration("AcademicStudent","394827")});const auth=createNicknameIdentity(f),a=(await auth.dispatch(login("AcademicStudent","394827"))).body;
+ const get=f.db.get;let revoked=false;f.db.get=async(c,k)=>{if(c==="M1StudentProgress"&&!revoked){revoked=true;await auth.revoke(a.studentToken);}return get(c,k);};
+ const r=await auth.dispatch({action:"nickname-academic-summary"},a.studentToken);assert.equal(r.http,401);assert.deepEqual(r.body,{ok:false,status:"STUDENT_AUTH_REQUIRED"});
+});
+test("PF7 academic summary fails closed when evidence changes",async()=>{
+ const f=setup();await registerStudent({...f,input:registration("AcademicStudent","394827")});const auth=createNicknameIdentity(f),a=(await auth.dispatch(login("AcademicStudent","394827"))).body;
+ const get=f.db.get;let n=0;f.db.get=async(c,k)=>c==="M1StudentProgress"&&++n===2?{stateVersion:"changed"}:get(c,k);
+ const r=await auth.dispatch({action:"nickname-academic-summary"},a.studentToken);assert.equal(r.http,503);assert.equal(r.body.ok,false);assert.equal(r.body.xp,undefined);
+});

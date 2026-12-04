@@ -9,10 +9,10 @@ import {studentLevelRewards} from "./level-rewards.js";
 import {studentChallenges} from "./learning-challenges.js";
 import {studentStreak} from "./learning-streak.js";
 import {studentRanking} from "./student-rankings.js";
-import {studentBadges} from "./achievement-badges.js";
-import {studentXP} from "./experience-points.js";
-import {studentRecommendations} from "./learning-recommendations.js";
-import {studentAnalytics} from "./performance-analytics.js";
+import {studentBadges,projectBadges} from "./achievement-badges.js";
+import {studentXP,projectXP} from "./experience-points.js";
+import {studentRecommendations,recommend} from "./learning-recommendations.js";
+import {studentAnalytics,snapshot,projectAnalytics} from "./performance-analytics.js";
 import {studentPractical} from "./practical-assessment.js";
 import {studentFinalAssessment} from "./final-assessment.js";
 import {readProjectAccess,validAccessTarget} from "./project-access.js";
@@ -130,6 +130,16 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
    if(["nickname-ranking-status","nickname-ranking-opt-in","nickname-rankings"].includes(input?.action)){
     const resolveAccount=async()=>{const s=await readSession(token);if(!s)return null;const a=s.account;return {accountId:s.row.accountId,studentId:a.studentId,nickname:a.nickname,nicknameKey:a.nicknameKey,registeredAt:a.registeredAt,stateVersion:a.stateVersion,accountStatus:a.accountStatus};};
     const result=await studentRanking({input,db,clock,resolveAccount});return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="INVALID_INPUT"?400:409,body:result};
+   }
+   if(input?.action==="nickname-academic-summary"){
+    if(!exact(input,["action"]))return reply(400,"INVALID_INPUT");
+    const found=await readSession(token);if(!found)return reply(401,"STUDENT_AUTH_REQUIRED");
+    const summary=await snapshot(db,found.account.studentId,clock,(p,f,g,now)=>({
+     xp:projectXP(p,f,g,now),badges:projectBadges(p,f,g,now),analytics:projectAnalytics(p,f,g,now),recommendations:recommend(p,f,g,now)
+    }));
+    const fresh=await readSession(token);
+    if(!fresh||!sameSession(found.row,fresh.row)||fresh.account.studentId!==found.account.studentId||fresh.account.stateVersion!==found.account.stateVersion||fresh.account.pinHash!==found.account.pinHash)return reply(401,"STUDENT_AUTH_REQUIRED");
+    return summary?reply(200,"ACADEMIC_SUMMARY",summary):reply(503,"ANALYTICS_CHANGED");
    }
    if(input?.action==="nickname-badges"){
     const result=await studentBadges({input,db,clock,resolveStudent});return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="INVALID_INPUT"?400:503,body:result};
