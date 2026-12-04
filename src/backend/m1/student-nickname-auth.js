@@ -196,7 +196,9 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
     // LS8.2: one authoritative learning verification after the read-only
     // progression projection. The final pass check covers attendance, current
     // membership eligibility, staff termination and expiry; no earlier duplicate.
-    const p=await readLevelProgress({db,resolveStudent,includeResume:true});
+    // LS9.3: this read-only projection is bracketed by the authenticated
+      // request's initial and final session checks. Never export this actor to writes.
+      const p=await readLevelProgress({db,resolveStudent:async()=>({role:"student",environment:"private-preview",studentId:found.account.studentId}),includeResume:true});
     if(!p.ok)return reply(p.status==="STUDENT_AUTH_REQUIRED"?401:503,p.status);
     const l=await learning(false),fresh=await readSession(token),observedAt=clock.now();
     if(!fresh||!sameSession(found.row,fresh.row)||fresh.account.studentId!==found.account.studentId||fresh.account.pinHash!==found.account.pinHash)return reply(401,"STUDENT_AUTH_REQUIRED");
@@ -257,7 +259,9 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
     // concurrent scheduling mutation invalidates this optional display handoff.
     if(result.ok&&includeLab&&learningWindow){
      try{
-      const p=await readLevelProgress({db,resolveStudent,includeResume:true});
+      // LS9.3: this read-only projection is bracketed by the authenticated
+      // request's initial and final session checks. Never export this actor to writes.
+      const p=await readLevelProgress({db,resolveStudent:async()=>({role:"student",environment:"private-preview",studentId:found.account.studentId}),includeResume:true});
       const fresh=await readSession(token),current=await repository.read(),observedAt=clock.now();
       if(current.version===learningWindow.version&&p.ok&&fresh&&sameSession(found.row,fresh.row)&&fresh.account.studentId===found.account.studentId&&fresh.account.pinHash===found.account.pinHash){
        const endsAt=Math.min(learningWindow.endsAt,result.validUntil,fresh.row.expiresAt);
