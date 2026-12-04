@@ -117,6 +117,41 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
    }
   }catch{return fail("REDEEM_INTERNAL_EXCEPTION");}return fail("REDEEM_SETTLEMENT_CONFLICT_RETRY_EXHAUSTED");
  }
+ // CI5: an existing staff-confirmed attendance audit is a one-time invitation
+ // for the student's authenticated session. No numeric code is issued.
+ async function claimManual(actor,{bookingId}){
+  if(!validId(bookingId))return fail("MANUAL_INVALID_INPUT");
+  try{
+   const a=await student(actor);if(!a)return fail("MANUAL_STUDENT_AUTH_REQUIRED");
+   for(let retry=0;retry<8;retry++){
+    const snap=await repository.read(),s=structuredClone(snap.state),now=clock();
+    const b=s.bookings.find(x=>x.bookingId===bookingId&&x.childId===a.childId);
+    if(!inHour(b,now)||b.bookingStatus!=="attended"||!transferable(s,b,now)||extensionFor(s,b))return fail("MANUAL_BOOKING_NOT_ELIGIBLE");
+    const audit=staffAudit(s).find(x=>x.bookingId===b.bookingId&&x.childId===a.childId&&x.kind==="manual-attendance"&&x.revision===b.revision);
+    if(!audit)return fail("MANUAL_ATTENDANCE_REQUIRED");
+    // Once claimed or explicitly replaced/revoked, staff must use the existing
+    // device-switch procedure. Never automatically grant a second session.
+    if(codes(s).some(x=>x.bookingId===b.bookingId&&(x.bookingRevision===b.revision||x.status!=="revoked")))return fail("MANUAL_GRANT_ALREADY_HANDLED");
+    const o=await readOwner(b.childId,b.parentId);
+    if(o?.childId!==b.childId||o.parentId!==b.parentId)return fail("MANUAL_OWNER_UNCONFIRMED");
+    const e=await paid(s,o,now);if(!e)return fail("MANUAL_MEMBERSHIP_REQUIRED");
+    const fresh=await student(actor),latest=await readOwner(b.childId,b.parentId);
+    if(fresh?.childId!==a.childId||fresh.sessionDigest!==a.sessionDigest||!sameOwner(o,latest))return fail("MANUAL_AUTHORITY_CHANGED");
+    const final=await paid(s,latest,clock()),at=clock();
+    if(!final||final.validUntil!==e.validUntil||!inHour(b,at)||!transferable(s,b,at)||at>=final.validUntil)return fail("MANUAL_ELIGIBILITY_CHANGED");
+    const grantId=newId(),validUntil=Math.min(b.endAt,final.validUntil);
+    // Reuse the existing terminal pass representation, with a distinct HMAC
+    // domain: this digest is not a redeemable six-digit code.
+    const row={id:grantId,bookingId:b.bookingId,bookingRevision:b.revision,childId:b.childId,parentId:b.parentId,day:b.day,digest:mac("manual-pass-v1",grantId,b.bookingId,b.revision),issuedAt:at,expiresAt:Math.min(at+300000,b.endAt),attempts:1,status:"redeemed",claimId:null,issuerId:audit.actorId,grantRevision:b.revision,sessionDigest:a.sessionDigest,validUntil,memberUntil:final.validUntil};
+    s.checkins=[...codes(s),row];
+    const saved=await repository.compareAndSet(snap.version,s);
+    if(saved.status==="conflict")continue;
+    if(saved.status!=="committed")return fail("MANUAL_COMMIT_UNCONFIRMED");
+    return {ok:true,status:"CHECKED_IN",bookingId:b.bookingId,validUntil};
+   }
+  }catch{return fail("MANUAL_INTERNAL_EXCEPTION");}
+  return fail("MANUAL_CONFLICT_RETRY_EXHAUSTED");
+ }
  async function verifyPass(actor){
   try{
    const a=await student(actor);if(!a)return null;
@@ -136,5 +171,5 @@ export function createCombinedCheckin({repository,resolveStaff,resolveStudent,re
    return {bookingId:b.bookingId,revision:b.revision,validUntil:until};
   }catch{return null;}
  }
- return {issue,redeem,verifyPass};
+ return {issue,redeem,claimManual,verifyPass};
 }
