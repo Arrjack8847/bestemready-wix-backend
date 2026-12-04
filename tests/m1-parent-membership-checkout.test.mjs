@@ -431,3 +431,25 @@ test("REG 1.5.4 paid nickname check is scoped, case insensitive and advisory",as
  assert.equal((await call({...check,nickname:"testnick"})).body.status,"NICKNAME_RESUMABLE");
  assert.equal((await call({...check,nickname:"DifferentNick"})).body.status,"STUDENT_ALREADY_ENROLLED");
 });
+
+
+test("REG 1.5.5 recovers committed nickname reservation and PIN hash after lost write responses",async()=>{
+ const f=setup();let ref,posts=0;const providerFor=async()=>async x=>{ref=x;posts++;return {providerId:"test-1",checkoutUrl:url};};const lookupFor=async()=>async()=>evidence(ref);
+ const sc=createStudentAuthCrypto({VERCEL_ENV:"preview",STUDENT_AUTH_SECRET:"0123456789abcdef".repeat(4)}),studentCryptoFor=async()=>sc;
+ const call=(input)=>dispatchParentCheckout({...f,input,providerFor,lookupFor,studentCryptoFor});
+ await call(input);await call(verification);const d=await call({action:"parent-student-details",name:"Test Student",birthYear:2015});
+ const insert=f.db.insert.bind(f.db);f.db.insert=async(c,id,row)=>{const saved=await insert(c,id,row);if(saved&&(c==="M1StudentAccounts"||(c==="SandboxBillingState"&&id.startsWith("p8-"))))throw Error("lost write response");return saved;};
+ const cmd={action:"parent-student-enroll",nickname:"RecoveryNick",pin:"394827",confirmPin:"394827"};
+ const first=await call(cmd);assert.equal(first.body.status,"STUDENT_ENROLLED");assert.equal(first.body.student.id,d.body.student.id);
+ const accounts=()=>[...f.rows].filter(([k])=>k.startsWith("M1StudentAccounts/"));assert.equal(accounts().length,1);const row=accounts()[0][1];assert.match(row.pinHash,/^[a-f0-9]{32}:[a-f0-9]{64}$/);assert.equal(Object.hasOwn(row,"pin"),false);assert.equal(Object.hasOwn(row,"confirmPin"),false);assert.equal(await sc.verifyPin(d.body.student.id,cmd.pin,row.pinHash),true);assert.equal(await sc.verifyPin("qa-j2-"+"f".repeat(64),cmd.pin,row.pinHash),false);
+ assert.deepEqual((await call(cmd)).body,first.body);assert.equal(accounts()[0][1].pinHash,row.pinHash);assert.equal((await call({...cmd,pin:"483927",confirmPin:"483927"})).body.status,"STUDENT_ALREADY_ENROLLED");assert.equal(accounts()[0][1].pinHash,row.pinHash);assert.equal(posts,1);
+});
+test("REG 1.5.5 interrupted account creation preserves reservation and retries without duplicate payment",async()=>{
+ const f=setup();let ref;const providerFor=async()=>async x=>{ref=x;return {providerId:"test-1",checkoutUrl:url};};const lookupFor=async()=>async()=>evidence(ref);
+ const sc=createStudentAuthCrypto({VERCEL_ENV:"preview",STUDENT_AUTH_SECRET:"0123456789abcdef".repeat(4)}),studentCryptoFor=async()=>sc,call=input=>dispatchParentCheckout({...f,input,providerFor,lookupFor,studentCryptoFor});
+ await call(input);await call(verification);await call({action:"parent-student-details",name:"Test Student",birthYear:2015});
+ const insert=f.db.insert.bind(f.db);f.db.insert=async(c,...args)=>{if(c==="M1StudentAccounts")throw Error("write not confirmed");return insert(c,...args);};
+ const cmd={action:"parent-student-enroll",nickname:"PendingNick",pin:"394827",confirmPin:"394827"};
+ assert.equal((await call(cmd)).body.status,"ACCOUNT_CREATION_UNCONFIRMED");assert.equal([...f.rows.keys()].filter(k=>k.startsWith("M1StudentAccounts/")).length,0);assert.equal([...f.rows.keys()].filter(k=>k.startsWith("SandboxBillingState/p8-")).length,1);
+ f.db.insert=insert;assert.equal((await call(cmd)).body.status,"STUDENT_ENROLLED");assert.equal([...f.rows.keys()].filter(k=>k.startsWith("M1StudentAccounts/")).length,1);
+});
