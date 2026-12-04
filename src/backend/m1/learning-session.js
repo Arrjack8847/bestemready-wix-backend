@@ -61,12 +61,12 @@ export async function studentLearning({db,clock,crypto,resolveStudent,start=fals
   const pass=await service.verifyPass(null),now=clock.now();
   if(!pass)return fail("CHECKIN_REQUIRED");
   const snap=await repository.read(),s=snap.state,b=s.bookings.find(b=>b.bookingId===pass.bookingId&&b.revision===pass.revision),r=learningRows(s).find(r=>r.bookingId===pass.bookingId);
-  if(!b||!r||r.passRevision!==pass.revision||r.endedAt!==null)return fail("LEARNING_NOT_AUTHORIZED");
+  if(!b||r&&(r.passRevision!==pass.revision||r.endedAt!==null))return fail("LEARNING_NOT_AUTHORIZED");
   const c=activeCode(s,b,now);
   if(!c||now>=pass.validUntil||b.bookingStatus!=="attended")return fail("CHECKIN_REQUIRED");
   const again=await service.verifyPass(null),at=clock.now();
   if(!again||again.bookingId!==pass.bookingId||again.revision!==pass.revision||again.validUntil!==pass.validUntil||at>=pass.validUntil)return fail("CHECKIN_REQUIRED");
-  if(!start||r.startedAt!==null){
+  if(r&&r.startedAt!==null){
    if((await repository.read()).version!==snap.version)continue;
    const observedAt=clock.now();if(observedAt>=pass.validUntil)return fail("LEARNING_EXPIRED");
    const v=projection(r,b,c,observedAt,s);if(v.status==="expired")return fail("LEARNING_EXPIRED");
@@ -74,7 +74,14 @@ export async function studentLearning({db,clock,crypto,resolveStudent,start=fals
   }
   const endsAt=Math.min(at+3600000,pass.validUntil,b.endAt);
   if(endsAt<=at)return fail("LEARNING_EXPIRED");
-  const saved=await repository.compareAndSet(snap.version,{...s,learning:learningRows(s).map(x=>x.bookingId===b.bookingId?{...x,startedAt:at,endsAt}:x)});
+  // LS1: verified check-in is sufficient to start learning, including on refresh.
+  // Never reopen a staff-ended or revision-mismatched session. System attribution
+  // is distinct from a manually authorized staff action.
+  if(at<b.startAt||at>=b.endAt)return fail("LEARNING_EXPIRED");
+  const next=r?{...r,startedAt:at,endsAt}:{bookingId:b.bookingId,passRevision:pass.revision,staffId:"staff-system-checkin-auto",authorizedAt:at,startedAt:at,endsAt,endedAt:null};
+  const state={...s,learning:[...learningRows(s).filter(x=>x.bookingId!==b.bookingId),next]};
+  const proposed=r?state:withLearningAudit(state,{bookingId:b.bookingId,revision:pass.revision,staffId:next.staffId,at,kind:"authorize-learning"});
+  const saved=await repository.compareAndSet(snap.version,proposed);
   if(saved.status==="conflict")continue;if(saved.status!=="committed")return fail("COMMIT_UNCONFIRMED");
   const observedAt=clock.now();if(observedAt>=endsAt)return fail("LEARNING_EXPIRED");
   return {ok:true,status:"LEARNING_RUNNING",observedAt,endsAt};
