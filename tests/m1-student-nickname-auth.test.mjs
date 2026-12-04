@@ -1,3 +1,4 @@
+import {dispatchAdminAttendance} from "../src/backend/m1/admin-attendance.js";
 import {createAuthCrypto} from "../src/backend/m1/parent-auth/secure-auth-transport.js";
 import {initialMembershipEnd} from "../src/backend/m1/initial-membership.js";
 import {test} from "node:test";import assert from "node:assert/strict";import {registerStudent} from "../src/backend/m1/student-registration.js";import {createNicknameIdentity as realNicknameIdentity} from "../src/backend/m1/student-nickname-auth.js";
@@ -289,4 +290,48 @@ test("PF7 academic summary fails closed when evidence changes",async()=>{
  const f=setup();await registerStudent({...f,input:registration("AcademicStudent","394827")});const auth=createNicknameIdentity(f),a=(await auth.dispatch(login("AcademicStudent","394827"))).body;
  const get=f.db.get;let n=0;f.db.get=async(c,k)=>c==="M1StudentProgress"&&++n===2?{stateVersion:"changed"}:get(c,k);
  const r=await auth.dispatch({action:"nickname-academic-summary"},a.studentToken);assert.equal(r.http,503);assert.equal(r.body.ok,false);assert.equal(r.body.xp,undefined);
+});
+
+test("CI8 manual attendance and code check-in share the real learning authorization and timer gates",async()=>{
+ for(const method of ["manual","code"]){
+  const f=setup(),startAt=Date.parse("2026-12-04T10:00:00+08:00"),endAt=startAt+3600000;
+  f.time.value=startAt+600000;
+  await registerStudent({...f,input:registration("HybridStudent","394827")});grantTestMembership(f);
+  const auth=realNicknameIdentity(f),a=(await auth.dispatch(login("HybridStudent","394827"))).body,token=a.studentToken;
+  const studentId=a.student.id,parentId="qa-j2-"+"a".repeat(64),bookingId="booking-hybrid-0001",revision="revision-hybrid-001";
+  f.rows.set("Children/"+studentId,{childId:studentId,parentId,accountStatus:"preview-test",stateVersion:"a".repeat(32)});
+  const repo=createSchedulingRepository({db:f.db,clock:f.clock.now}),b={bookingId,revision,childId:studentId,parentId,day:"2026-12-04",activity:"robotics",startAt,endAt,bookingStatus:"booked",createdAt:startAt-1000,updatedAt:startAt-1000};
+  assert.equal((await repo.compareAndSet(null,{scope:"combined-scheduling-preview-v1",bookings:[b],commands:[]})).status,"committed");
+  const staff={staffId:"staff-preview-owner",version:"v",permissions:["schedule:attendance"]},admin={...f,resolveStaff:async()=>staff};
+  const call=input=>auth.dispatch(input,token),level={action:"nickname-project-access",target:{kind:"level",level:1}},start={action:"nickname-learning-start"};
+  assert.equal((await call(start)).body.ok,false);
+  assert.equal((await call(level)).body.status,"LEARNING_SESSION_REQUIRED");
+  if(method==="manual"){
+   assert.equal((await call({action:"nickname-checkin-manual-claim",bookingId})).body.ok,false);
+   const recorded=await dispatchAdminAttendance({...admin,input:{action:"mark-attendance",bookingId,revision,requestId:"request-hybrid-0001",reason:"Staff confirmed physical presence"}});
+   assert.equal(recorded.status,"ATTENDANCE_RECORDED");
+   assert.equal((await dispatchAdminLearning({...admin,input:{action:"authorize-learning",bookingId,revision:recorded.revision}})).status,"CHECKIN_REQUIRED");
+   assert.equal((await call({action:"nickname-checkin-manual-claim",bookingId})).body.status,"CHECKED_IN");
+  }else{
+   const issued=await dispatchAdminCheckins({...admin,input:{action:"issue-checkin",bookingId,revision}});
+   assert.equal(issued.status,"ISSUED");
+   assert.equal((await call({action:"nickname-checkin-redeem",bookingId,code:issued.code})).body.status,"CHECKED_IN");
+  }
+  let snap=await repo.read();assert.equal(snap.state.n5.length,1);assert.equal(snap.state.learning,undefined);
+  const current=snap.state.bookings[0].revision;
+  assert.equal((await call(start)).body.ok,false);
+  const list=await dispatchAdminLearning({...admin,input:{action:"learning-sessions",day:b.day,page:1}});
+  assert.equal(list.items[0].canAuthorize,true);
+  assert.equal((await dispatchAdminLearning({...admin,input:{action:"authorize-learning",bookingId,revision:current}})).status,"LEARNING_AUTHORIZED");
+  snap=await repo.read();assert.equal(snap.state.learning[0].startedAt,null);
+  assert.equal((await call(level)).body.status,"LEARNING_SESSION_REQUIRED");
+  assert.equal((await call({action:"nickname-learning-status"})).body.status,"LEARNING_READY");
+  const running=await call(start);assert.equal(running.body.status,"LEARNING_RUNNING");assert.equal(running.body.endsAt,endAt);
+  const startedAt=(await repo.read()).state.learning[0].startedAt;
+  assert.equal((await call(level)).body.status,"PROJECT_ACCESS_GRANTED");
+  const other=(await auth.dispatch(login("HybridStudent","394827"))).body.studentToken;
+  assert.equal((await auth.dispatch(level,other)).body.status,"LEARNING_SESSION_REQUIRED");
+  f.time.value+=60000;assert.equal((await call(start)).body.endsAt,endAt);assert.equal((await repo.read()).state.learning[0].startedAt,startedAt);
+  f.time.value=endAt;assert.equal((await call(level)).body.status,"LEARNING_SESSION_REQUIRED");assert.equal((await call(start)).body.ok,false);
+ }
 });
