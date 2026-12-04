@@ -346,3 +346,34 @@ test("REG 1.5.1 recovers existing paid student without writes, refuses missing o
  patch={payments:[{id:"payment-1",status:"succeeded",amount:360,currency:"MYR",refunded_amount:10}]};assert.equal((await call(recover)).body.status,"PAYMENT_REVIEW_REQUIRED");patch={};
  f.rows.get("Children/"+d.body.student.id).birthYear=2016;assert.equal((await call(recover)).body.status,"RECONCILIATION_REQUIRED");
 });
+
+const combinedRegInput={action:"parent-registration-checkout",name:"Test Student",birthDate:"2015-04-12",guardianConsent:true,noticeVersion:"preview-fictional-v1",termsVersion:CHECKOUT_TERMS};
+test("REG2.3 saves draft and binds exact checkout before sandbox provider dispatch; replay never creates a second request",async()=>{
+ const f=setup();let ref,calls=0;
+ const providerFor=async()=>async x=>{ref=x;calls++;const records=[...f.rows].filter(([k])=>k.startsWith("SandboxBillingState/")).map(([,v])=>JSON.parse(v.stateJson));assert.ok(records.some(r=>r.status==="pending-payment"&&r.registration.birthDate===combinedRegInput.birthDate));assert.ok(records.some(r=>r.reference===x&&/^[a-f0-9]{64}$/.test(r.registrationDigest)));return {providerId:"test-1",checkoutUrl:url};};
+ const call=(input,extra={})=>dispatchParentCheckout({...f,input,providerFor,...extra});
+ assert.equal((await call({...combinedRegInput,birthDate:"2015-02-30"})).http,400);
+ assert.equal((await call(combinedRegInput,{token:""})).http,401);
+ const results=await Promise.all([call(combinedRegInput),call(combinedRegInput)]);assert.ok(results.some(r=>r.body.status==="PAYMENT_PENDING"));
+ assert.equal(calls,1);assert.equal((await call(combinedRegInput)).body.status,"PAYMENT_PENDING");
+ assert.equal((await call({...combinedRegInput,name:"Different Student"})).body.status,"REGISTRATION_DETAILS_CONFLICT");
+ assert.equal((await call(input)).body.status,"REGISTRATION_CHECKOUT_REQUIRED");
+ assert.equal((await call(verification,{lookupFor:async()=>async()=>evidence(ref)})).body.status,"PAYMENT_VERIFIED");
+ assert.equal((await call({action:"parent-student-details",name:"Different Student",birthYear:2015})).body.status,"REGISTRATION_FINALIZATION_REQUIRED");
+ assert.equal([...f.rows.keys()].filter(k=>k.startsWith("Children/")).length,0);assert.equal(calls,1);
+});
+test("REG2.3 uncertain provider response preserves the draft and binding; explicit lookup recovers the same request",async()=>{
+ const f=setup();let ref,calls=0;
+ const providerFor=async()=>async x=>{ref=x;calls++;throw Error("lost response");};
+ const call=(input,extra={})=>dispatchParentCheckout({...f,input,providerFor,...extra});
+ assert.equal((await call(combinedRegInput)).body.status,"RECONCILIATION_REQUIRED");
+ assert.equal((await call(combinedRegInput)).body.status,"RECONCILIATION_REQUIRED");
+ const lookupFor=async()=>async()=>evidence(ref,{status:"pending",payments:[],url,allow_repeated_payments:false});
+ assert.equal((await call(verification,{lookupFor,recoverySearchFor:async()=>async()=> "test-1"})).body.status,"PAYMENT_PENDING");
+ assert.equal(calls,1);
+});
+test("REG2.3 does not adopt an existing legacy checkout or dispatch a second provider request",async()=>{
+ const f=setup();let calls=0;const providerFor=async()=>async()=>{calls++;return {providerId:"test-1",checkoutUrl:url};};
+ await dispatchParentCheckout({...f,input,providerFor});
+ const r=await dispatchParentCheckout({...f,input:combinedRegInput,providerFor});assert.equal(r.body.status,"LEGACY_CHECKOUT_REQUIRES_RECOVERY");assert.equal(calls,1);
+});

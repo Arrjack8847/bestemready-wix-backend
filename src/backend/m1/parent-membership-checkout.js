@@ -15,6 +15,7 @@ import {savePaidStudentDetails,recoverPaidStudentDetails} from "./paid-student-d
 import {validateEnrollmentPayment,terminalUnpaidHistory} from './parent-payment-verification.js';
 import {createPreviewSessionAccess} from "./parent-auth/preview-otp.js";
 import {NOTICE_VERSION} from "./parent-auth/family-preview.js";
+import {dispatchPendingRegistration} from "./pending-registration.js";
 export const CHECKOUT_TERMS="preview-initial-membership-v1";
 const C="SandboxBillingState",scope="m1-p5-parent-enrollment-v1";
 const exact=(x,keys)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
@@ -99,12 +100,20 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
   const history=recovery||deposit||input?.action==="parent-membership-history"||availability||booking||upcoming||cancellation||reschedule||waitlist||bookingHistory;
   if(history&&!recovery&&!booking&&!cancellation&&!reschedule&&!waitlist&&!exact(input,["action"]))return reply(400,"INVALID_INPUT");
   const renewal=["parent-renewal-status","parent-renewal-create","parent-renewal-verify"].includes(input?.action);
+  const combined=input?.action==="parent-registration-checkout";
+  if(combined&&!exact(input,["action","name","birthDate","guardianConsent","noticeVersion","termsVersion"]))return reply(400,"INVALID_INPUT");
+  let registration=null;
+  if(combined){
+   const saved=await dispatchPendingRegistration({input:{...input,action:"parent-registration-save"},token,db,crypto,clock});
+   if(!saved.body.ok)return saved;
+   registration=saved.body.registration;
+  }
   const details=input?.action==="parent-student-details";
   const enrollment=input?.action==="parent-student-enroll";
   const recoveringStudent=input?.action==="parent-student-recover";
   const verifying=input?.action==="parent-payment-verify"||details||enrollment||recoveringStudent;
   const statusOnly=input?.action==="parent-checkout-status"||verifying;
-  if(!history&&!renewal&&(enrollment?!exact(input,["action","nickname","pin","confirmPin"]):details?!exact(input,["action","name","birthYear"]):statusOnly?!exact(input,["action"]):input?.action!=="parent-checkout-create"||!exact(input,["action","accepted","termsVersion"])||input.accepted!==true||input.termsVersion!==CHECKOUT_TERMS))return reply(400,"INVALID_INPUT");
+  if(!history&&!renewal&&!combined&&(enrollment?!exact(input,["action","nickname","pin","confirmPin"]):details?!exact(input,["action","name","birthYear"]):statusOnly?!exact(input,["action"]):input?.action!=="parent-checkout-create"||!exact(input,["action","accepted","termsVersion"])||input.accepted!==true||input.termsVersion!==CHECKOUT_TERMS))return reply(400,"INVALID_INPUT");
   const sessions=createPreviewSessionAccess({store:db,crypto,clock,accountType:"parent-test"});
   async function authority(){
    const a=await sessions.resolveIdentity(token);if(!a)return null;
@@ -119,12 +128,25 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    if(!row)return null;
    const p=JSON.parse(row.stateJson);
    if(row.environment!=="sandbox-qa"||typeof row.stateVersion!=="string"||p.scope!==scope||p.parentId!==parentId||p.amountMinor!==36000||p.currency!=="MYR"||p.termsVersion!==CHECKOUT_TERMS||!/^p5-[a-f0-9]{32}$/.test(p.reference)||!Number.isSafeInteger(p.createdAt)||p.createdAt>clock.now()||!["reserved","bound","verified"].includes(p.status)||(p.status!=="reserved"&&(!id(p.providerId)||!sandboxCheckoutUrl(p.checkoutUrl)))||(p.status==="verified"&&(!id(p.paymentId)||!Number.isSafeInteger(p.verifiedAt)||p.verifiedAt<p.createdAt||p.verifiedAt>clock.now())))throw Error("INVALID_CHECKOUT");
+   if(p.registrationDigest!==undefined&&!/^[a-f0-9]{64}$/.test(p.registrationDigest))throw Error("INVALID_REGISTRATION_BINDING");
    if(p.previousClosedReference!==undefined&&(!/^p5-[a-f0-9]{32}$/.test(p.previousClosedReference)||p.previousClosedReference===p.reference))throw Error("INVALID_CHECKOUT_HISTORY");
    return p;
   }
   const terminalProof=p=>["reserved","bound"].includes(p?.status)&&p.terminalProof&&(p.status!=="bound"||p.providerId===p.terminalProof.providerId)&&id(p.terminalProof.providerId)&&["expired","canceled"].includes(p.terminalProof.status)&&Number.isSafeInteger(p.terminalProof.observedAt)&&p.terminalProof.observedAt>=p.createdAt&&p.terminalProof.observedAt<=clock.now();
   async function present(row){const p=decode(row);if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");if(!p||terminalProof(p))return reply(200,"CHECKOUT_AVAILABLE",{amountMinor:36000,currency:"MYR",termsVersion:CHECKOUT_TERMS});if(p.status==="verified")return reply(200,"PAYMENT_VERIFIED",{amountMinor:36000,currency:"MYR"});if(p.status==="bound")return reply(200,"PAYMENT_PENDING",{amountMinor:36000,currency:"MYR",checkoutUrl:p.checkoutUrl});return reply(409,"RECONCILIATION_REQUIRED");}
   let old=await db.get(C,key);
+  const registrationDigest=r=>crypto.identityDigest("m1-reg2-checkout-binding-"+parentId,JSON.stringify([r.name,r.birthDate,r.guardianConsent,r.amountMinor,r.currency,r.membership]));
+  const initial=decode(old);
+  // A new checkout may never silently adopt an existing legacy payment.
+  if(combined&&initial&&!terminalProof(initial)&&!initial.registrationDigest)return reply(409,"LEGACY_CHECKOUT_REQUIRES_RECOVERY");
+  if(initial?.registrationDigest&&(combined||verifying||statusOnly)){
+   const draft=await dispatchPendingRegistration({input:{action:"parent-registration-status"},token,db,crypto,clock});
+   if(!draft.body.ok||!draft.body.registration||registrationDigest(draft.body.registration)!==initial.registrationDigest)return reply(409,"REGISTRATION_RECONCILIATION_REQUIRED");
+   if(combined&&registrationDigest(registration)!==initial.registrationDigest)return reply(409,"REGISTRATION_DETAILS_CONFLICT");
+  }
+  // The old manual student-details path must not replace a bound full birthday.
+  // REG2.6 will finalize the verified draft directly.
+  if(initial?.registrationDigest&&(details||enrollment))return reply(409,"REGISTRATION_FINALIZATION_REQUIRED");
   if(history){
    const p=decode(old);
    if(p?.status!=="verified")return reply(409,"MEMBERSHIP_NOT_ENROLLED");
@@ -248,6 +270,11 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
    return enrollment?await enrollPaidNickname({input,payment:record,db,crypto,clock,authority,studentCryptoFor}):details?await saveRegistrationDetails({input,payment:record,db,crypto,clock,authority}):await present(fresh);
   }
   const prior=decode(old),retry=terminalProof(prior);
+  if(!combined&&input?.action==="parent-checkout-create"){
+   const draft=await dispatchPendingRegistration({input:{action:"parent-registration-status"},token,db,crypto,clock});
+   if(!draft.body.ok)return reply(409,"REGISTRATION_RECONCILIATION_REQUIRED");
+   if(draft.body.registration&&(!old||retry||prior?.registrationDigest))return reply(409,"REGISTRATION_CHECKOUT_REQUIRED");
+  }
   if((old&&!retry)||statusOnly){if(prior?.status==="verified")return reply(409,"PAYMENT_VERIFICATION_REQUIRED");return await present(old);}
   if(retry){
    let proof;
@@ -265,7 +292,7 @@ export async function dispatchParentCheckout({input,token="",db,crypto,clock,pro
   // Resolve configuration before reserving. One pending enrollment per parent. Never automatically retry a POST.
   const provider=await providerFor();
   if(await authority()!==parentId)return reply(401,"NOT_AUTHORIZED");
-  const p={scope,parentId,amountMinor:36000,currency:"MYR",termsVersion:CHECKOUT_TERMS,reference:"p5-"+crypto.newVersion(),createdAt:clock.now(),status:"reserved",...(retry?{previousClosedReference:prior.reference}:{})};
+  const p={scope,parentId,amountMinor:36000,currency:"MYR",termsVersion:CHECKOUT_TERMS,reference:"p5-"+crypto.newVersion(),createdAt:clock.now(),status:"reserved",...(combined?{registrationDigest:registrationDigest(registration)}:{}),...(retry?{previousClosedReference:prior.reference}:{})};
   const reserved=encode(p);
   if((retry?await db.replaceIfVersion(C,key,old.stateVersion,reserved):await db.insert(C,key,reserved))!==true)return await present(await db.get(C,key));
   const saved=await db.get(C,key);
