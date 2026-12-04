@@ -19,7 +19,9 @@ export async function createParentBooking({input,db,crypto,clock,parentId,studen
  const temporary=isQaNoonSlot(input.day,input.hour,"robotics");
  // The one-off current-hour booking is staff-only; never expose a new student self-booking rule.
  if(temporary&&!staffAudit)return reply(400,"INVALID_SLOT");
- const bookable=now=>canBookSlot(target,now,{walkIn:temporary});
+ // Permit staff to reserve a currently active slot for the owner\u2019s one-day QA acceptance session only.
+ const qaStaffWalkIn=Boolean(staffAudit)&&input.day==="2026-12-04";
+ const bookable=now=>temporary?canBookSlot(target,now,{walkIn:true}):canBookSlot(target,now)||(qaStaffWalkIn&&canBookSlot(target,now,{walkIn:true}));
  const repo=createSchedulingRepository({db,clock:clock.now});
  const key=hash([parentId,input.requestId]),fingerprint=hash(["book",studentId,null,null,input.day,input.hour,"robotics"]);
  async function owns(){
