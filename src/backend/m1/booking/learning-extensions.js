@@ -1,5 +1,5 @@
 // A11: one adjacent-slot capacity reservation per running learning session.
-import {slot,dayStart,HOUR} from "./policy.js";
+import {slot,dayStart,HOUR,MAX_ROBOTICS_CAPACITY} from "./policy.js";
 const id=x=>typeof x==="string"&&/^[A-Za-z0-9_-]{16,128}$/.test(x),time=x=>Number.isSafeInteger(x)&&x>0;
 export const validExtensionReason=x=>typeof x==="string"&&x===x.trim()&&x.length>=3&&x.length<=200&&!/[\x00-\x1f\x7f]/.test(x);
 export const extensions=s=>s.learningExtensions??[];
@@ -17,6 +17,6 @@ export function validateExtensions(s){
  const t=slot(b.day,(e.previousEnd-dayStart(b.day))/HOUR,"robotics");if(t.endAt<e.endsAt)throw Error("INVALID_EXTENSION_SLOT");
  if(s.bookings.some(x=>x.childId===b.childId&&x.bookingStatus!=="cancelled"&&x.startAt<t.endAt&&t.startAt<x.endAt))throw Error("EXTENSION_OVERLAP");
  }
- const slots=reservedExtensionSlots(s),counts=new Map();for(const x of [...s.bookings.filter(b=>b.activity==="robotics"&&b.bookingStatus!=="cancelled"),...slots,...(s.n4?.waitlist??[]).filter(w=>w.activity==="robotics"&&w.status==="offered")]){const n=(counts.get(x.startAt)??0)+1;if(n>5)throw Error("EXTENSION_CAPACITY");counts.set(x.startAt,n);}
+ const slots=reservedExtensionSlots(s),counts=new Map();for(const x of [...s.bookings.filter(b=>b.activity==="robotics"&&b.bookingStatus!=="cancelled"),...slots,...(s.n4?.waitlist??[]).filter(w=>w.activity==="robotics"&&w.status==="offered")]){const n=(counts.get(x.startAt)??0)+1;if(n>MAX_ROBOTICS_CAPACITY)throw Error("EXTENSION_CAPACITY");counts.set(x.startAt,n);}
  if(slots.some((x,i)=>slots.slice(0,i).some(y=>x.childId===y.childId&&x.startAt<y.endAt&&y.startAt<x.endAt)))throw Error("EXTENSION_OVERLAP");
 }

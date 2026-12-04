@@ -1,7 +1,7 @@
 // N4 state is stored in the same CAS item as bookings, never in a second capacity store.
 import {createHash} from "node:crypto";
 import {isChildId} from "./contract.js";
-import {POLICY,slot,dayStart,HOUR,businessDay} from "./policy.js";
+import {POLICY,MAX_ROBOTICS_CAPACITY,slot,dayStart,HOUR,businessDay} from "./policy.js";
 export const digest=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 export const emptyN4=()=>({holds:[],waitlist:[],ledger:[],notices:[],excuses:[],events:[]});
 export const n4=s=>s.n4??emptyN4();
@@ -29,7 +29,7 @@ export function validateN4(s){
  if(!unique(a.events,x=>x.id)||a.events.some(x=>!exact(x,["id","fingerprint","at"])||!hash(x.id)||!hash(x.fingerprint)||!time(x.at)))throw Error("INVALID_EVENTS");
  const counts=new Map();
  for(const b of s.bookings.filter(b=>b.bookingStatus!=="cancelled")){const k=b.activity+"/"+b.startAt;counts.set(k,(counts.get(k)??0)+1);}
- for(const w of active.filter(w=>w.status==="offered")){const k=w.activity+"/"+w.startAt,c=(counts.get(k)??0)+1;if(c>POLICY.capacityPerActivity)throw Error("OFFER_CAPACITY");counts.set(k,c);}
+ for(const w of active.filter(w=>w.status==="offered")){const k=w.activity+"/"+w.startAt,c=(counts.get(k)??0)+1;if(c>(w.activity==="robotics"?MAX_ROBOTICS_CAPACITY:POLICY.capacityPerActivity))throw Error("OFFER_CAPACITY");counts.set(k,c);}
 }
 export const monthlyNoShows=(s,childId,month)=>s.bookings.filter(b=>b.childId===childId&&b.day.slice(0,7)===month&&b.bookingStatus==="no-show").length;
 export function depositBalance(s,childId,month){

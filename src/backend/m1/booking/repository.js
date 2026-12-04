@@ -13,7 +13,7 @@ import {validateLearning} from "./learning-state.js";
 // Conditional replacement is atomic at one Wix item; never split capacity and child limits into separate writes.
 import {randomUUID} from "node:crypto";
 import {COLLECTION,validateBooking} from "./contract.js";
-import {POLICY} from "./policy.js";
+import {POLICY,MAX_ROBOTICS_CAPACITY} from "./policy.js";
 import {validateN4} from "./automation-state.js";
 import {validateN5} from "./staff-state.js";
 import {validateCheckins} from "./checkin-state.js";
@@ -37,7 +37,7 @@ export function validateSchedule(s,scope=COMBINED_SCOPE){
   // including across activities. Keep cancelled bookings outside this index.
   const key=b.activity+"/"+b.startAt,prior=intervals.get(b.childId)??new Set(),start=Number(b.startAt);
   if(prior.has(start))throw Error("OVERLAPPING_BOOKING");prior.add(start);intervals.set(b.childId,prior);
-  const count=(slots.get(key)??0)+1;if(count>POLICY.capacityPerActivity)throw Error("CAPACITY");slots.set(key,count);
+  const count=(slots.get(key)??0)+1;if(count>(b.activity==="robotics"?MAX_ROBOTICS_CAPACITY:POLICY.capacityPerActivity))throw Error("CAPACITY");slots.set(key,count);
  }
  if(commands.some(c=>!ids.has(c.bookingId)))throw Error("ORPHAN_COMMAND");
  validateCentreHours(s);validateCentreCapacity(s);validateClosures(s);validateInstructors(s);validateEquipment(s);validateN4(s);validateN5(s);validateCheckins(s);validateDeliveries(s);validateDeposits(s);validateRefundReviews(s);validateRefundExecutions(s);validateManualActions(s);validateLearning(s);validateExtensions(s);validateLearningAudit(s);validateClassroomSessions(s);

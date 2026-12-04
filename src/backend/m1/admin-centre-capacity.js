@@ -1,11 +1,11 @@
 import {randomUUID} from "node:crypto";
-import {POLICY} from "./booking/policy.js";
+import {POLICY,MAX_ROBOTICS_CAPACITY} from "./booking/policy.js";
 import {createSchedulingRepository} from "./booking/repository.js";
 import {validCapacityWeek,capacityWeek,conflictsWithCapacity} from "./booking/centre-capacity.js";
 const exact=(x,k)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(v=>Object.hasOwn(x,v));
 const fail=status=>({ok:false,status}),canEdit=a=>a?.permissions?.includes("schedule:attendance")===true;
 const same=(a,b)=>b?.staffId===a.staffId&&b.version===a.version;
-function view(s,a,now){return {policy:"centre-weekly-capacity-v1",timeZone:POLICY.timeZone,allowedHours:[...POLICY.openHours],maxCapacity:POLICY.capacityPerActivity,week:capacityWeek(s),revision:s.centreCapacity?.revision??null,updatedAt:s.centreCapacity?.updatedAt??null,observedAt:now,canEdit:canEdit(a)};}
+function view(s,a,now){return {policy:"centre-weekly-capacity-v1",timeZone:POLICY.timeZone,allowedHours:[...POLICY.openHours],maxCapacity:MAX_ROBOTICS_CAPACITY,week:capacityWeek(s),revision:s.centreCapacity?.revision??null,updatedAt:s.centreCapacity?.updatedAt??null,observedAt:now,canEdit:canEdit(a)};}
 export async function adminCentreCapacity({input,db,clock,resolveStaff}){
  const get=input?.action==="centre-capacity",save=input?.action==="centre-capacity-save";
  if(!(get&&exact(input,["action"])||save&&exact(input,["action","revision","week"])&&(input.revision===null||typeof input.revision==="string"&&/^[-a-zA-Z0-9_]{16,128}$/.test(input.revision))&&validCapacityWeek(input.week)))return fail("INVALID_INPUT");
