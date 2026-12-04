@@ -187,8 +187,9 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
     const found=await readSession(token);if(!found)return reply(401,"STUDENT_AUTH_REQUIRED");
     const m=await readInitialMembership({db,crypto:await membershipCryptoFor(),clock,studentId:found.account.studentId,accountId:found.row.accountId});
     if(m.status!=="active"||!Number.isSafeInteger(m.expiresAt)||clock.now()>=m.expiresAt)return reply(403,m.status==="not_enrolled"?"MEMBERSHIP_REQUIRED":"MEMBERSHIP_EXPIRED");
-    const initial=await learning(false);
-    if(!initial.ok||initial.status!=="LEARNING_RUNNING")return reply(409,initial.status);
+    // LS8.2: one authoritative learning verification after the read-only
+    // progression projection. The final pass check covers attendance, current
+    // membership eligibility, staff termination and expiry; no earlier duplicate.
     const p=await readLevelProgress({db,resolveStudent,includeResume:true});
     if(!p.ok)return reply(p.status==="STUDENT_AUTH_REQUIRED"?401:503,p.status);
     const l=await learning(false),fresh=await readSession(token),observedAt=clock.now();
