@@ -106,5 +106,6 @@ export function createPreviewSessionAccess({store,crypto,clock,accountType="pare
   if(await store.replaceIfVersion("AuthSessions",digest,row.stateVersion,next)!==true&&await resolve(token))throw Error("REVOCATION_UNCONFIRMED");
   return {ok:true,status:"SIGNED_OUT"};
  }
- return {resolveIdentity,logout,async status(token){return {ok:true,status:await resolve(token)?"VERIFIED":"NOT_VERIFIED"};}};
+ // Internal validated session snapshot for a single authorization operation. Never expose to the browser.
+ return {resolveIdentity,resolveSessionSnapshot:resolve,logout,async status(token){return {ok:true,status:await resolve(token)?"VERIFIED":"NOT_VERIFIED"};}};
 }
