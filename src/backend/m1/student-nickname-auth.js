@@ -18,8 +18,8 @@ import {studentFinalAssessment} from "./final-assessment.js";
 import {readProjectAccess,validAccessTarget} from "./project-access.js";
 import {readLevelProgress} from "./level-progression.js";
 import {studentLearning} from "./learning-session.js";
-import {checkinContext,classroomCodeSecret} from "./admin-checkins.js";
-import {createClassroomStudentEngine} from "./booking/classroom-student.js";
+import {checkinContext,classroomCodeSecret,checkinPassSecret} from "./admin-checkins.js";
+import {createClassroomJoin} from "./booking/classroom-join.js";
 import {readBookingHistory} from "./booking/booking-notices.js";
 import {readUpcomingBookings} from "./booking/upcoming-bookings.js";
 // S2 independent QA sessions. Reuses S1 account authority and existing student crypto.
@@ -219,6 +219,15 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
     const resolveProfile=async id=>initial?.id===id?{id,name:initial.name}:null;
     const result=await readStudentProgress({db,resolveStudent:resolveProgressActor,resolveProfile});
     return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:503,body:result};
+   }
+   if(input?.action==="nickname-classroom-join"){
+    if(!exact(input,["action","code"])||typeof input.code!=="string"||!/^\d{6}$/.test(input.code))return reply(400,"INVALID_INPUT");
+    const found=await readSession(token);if(!found)return reply(401,"STUDENT_AUTH_REQUIRED");
+    const membershipCrypto=await membershipCryptoFor();
+    const {repository,readOwner,readEligibility}=checkinContext({db,clock,crypto:membershipCrypto});
+    const engine=createClassroomJoin({repository,readOwner,readEligibility,rate,secret:classroomCodeSecret(membershipCrypto),passSecret:checkinPassSecret(membershipCrypto),clock:clock.now,resolveStudent:async()=>{const s=await readSession(token);return s&&sameSession(s.row,found.row)?{childId:s.account.studentId,accountId:s.row.accountId,sessionVersion:s.row.stateVersion,sessionToken:token}:null;}});
+    const result=await engine.join(input.code);
+    return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:result.status==="CLASSROOM_ATTEMPT_LIMIT"?429:result.status==="INVALID_INPUT"?400:["CLASSROOM_UNAVAILABLE","COMMIT_UNCONFIRMED"].includes(result.status)?503:409,body:result};
    }
    if(["nickname-checkin-redeem","nickname-checkin-status","nickname-checkin-manual-claim"].includes(input?.action)){
     const redeem=input.action==="nickname-checkin-redeem",manual=input.action==="nickname-checkin-manual-claim";

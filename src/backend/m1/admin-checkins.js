@@ -4,6 +4,7 @@ import {createCombinedCheckin} from "./booking/checkin-service.js";
 import {createClassroomEngine} from "./booking/classroom-session.js";
 import {createClassroomCodeEngine} from "./booking/classroom-code.js";
 export const classroomCodeSecret=crypto=>crypto.identityDigest("m1-classroom-code-key-v1","classroom@example.invalid");
+export const checkinPassSecret=crypto=>crypto.identityDigest("m1-a6-checkin-key-v1","checkin@example.invalid");
 import {readInitialMembership} from "./membership-status.js";
 import {codes} from "./booking/checkin-state.js";
 import {revokeCheckin} from "./booking/checkin-service.js";
@@ -31,7 +32,7 @@ export function checkinContext({db,clock,crypto,resolveStaff=async()=>null,resol
   const m=await readInitialMembership({db,crypto,clock,studentId:o.childId,accountId:o.accountId});
   return {membership:m.status==="active"?"active":"inactive",validUntil:m.expiresAt};
  }
- return {repository,readOwner,readEligibility,service:createCombinedCheckin({repository,resolveStaff,resolveStudent,readOwner,readEligibility,secret:crypto.identityDigest("m1-a6-checkin-key-v1","checkin@example.invalid"),clock:clock.now})};
+ return {repository,readOwner,readEligibility,service:createCombinedCheckin({repository,resolveStaff,resolveStudent,readOwner,readEligibility,secret:checkinPassSecret(crypto),clock:clock.now})};
 }
 // Internal composition for CI-N2; dispatcher routes remain unchanged.
 export function classroomContext({db,clock,crypto,resolveStaff}){
