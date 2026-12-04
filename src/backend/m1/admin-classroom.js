@@ -2,7 +2,7 @@
 import {classroomContext} from "./admin-checkins.js";
 import {activeClassroom,classroomSummary} from "./booking/classroom-session.js";
 import {createSchedulingRepository} from "./booking/repository.js";
-import {businessDay,dayStart,HOUR,POLICY,slot} from "./booking/policy.js";
+import {businessDay,dayStart,HOUR,POLICY,slot,isQaNoonSlot} from "./booking/policy.js";
 import {staffAudit} from "./booking/staff-state.js";
 const id=x=>typeof x==="string"&&/^[a-zA-Z0-9_-]{16,128}$/.test(x);
 const exact=(x,ks)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===ks.length&&ks.every(k=>Object.hasOwn(x,k));
@@ -20,7 +20,7 @@ export async function dispatchAdminClassroom({input,db,clock,resolveStaff,member
    return result.status==="STAFF_REQUIRED"?fail("ADMIN_ACCESS_REQUIRED"):result;
   }
   const repository=createSchedulingRepository({db,clock:clock.now}),snap=await repository.read(),now=clock.now(),day=businessDay(now),hour=Math.floor((now-dayStart(day))/HOUR);
-  const currentSlot=POLICY.openHours.includes(hour)?slot(day,hour,"robotics"):null;
+  const currentSlot=(POLICY.openHours.includes(hour)||isQaNoonSlot(day,hour,"robotics"))?slot(day,hour,"robotics"):null;
   const r=activeClassroom(snap.state,now);
   const bookings=currentSlot?snap.state.bookings.filter(b=>b.activity==="robotics"&&b.startAt===currentSlot.startAt&&b.endAt===currentSlot.endAt&&["booked","attended","checked-out","held-unpaid","no-show","excused"].includes(b.bookingStatus)):[],
   audit=staffAudit(snap.state);
