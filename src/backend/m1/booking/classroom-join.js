@@ -59,14 +59,16 @@ export function createClassroomJoin({repository,resolveStudent,readOwner,readEli
     }
     const active=codes(s).find(x=>x.bookingId===b.bookingId&&x.status!=="revoked");
     const audit=staffAudit(s).find(x=>x.bookingId===b.bookingId&&["manual-attendance","verified-check-in"].includes(x.kind));
-    // An existing pass may be recovered by its original authenticated session,
-    // even after classroom close. Never switch devices using a shared code.
+    // LS7: recover a live shared-code grant only after re-verifying the current
+    // classroom code, identity, membership and the original attendance evidence.
     const existing=b.bookingStatus==="attended"&&audit&&active?.status==="redeemed"&&active.grantRevision===b.revision&&active.sessionDigest===sessionDigest&&active.validUntil>now;
-    if(b.bookingStatus==="attended"&&!existing)return fail("CLASSROOM_STAFF_REQUIRED");
+    const learning=learningRows(s).find(x=>x.bookingId===b.bookingId);
+    const recovery=b.bookingStatus==="attended"&&!existing&&audit?.kind==="verified-check-in"&&active?.status==="redeemed"&&active.grantRevision===b.revision&&active.validUntil>now&&active.sessionDigest!==sessionDigest&&!!r?.codeState&&r.day===b.day&&r.startAt===b.startAt&&r.endAt===b.endAt&&active.issuerId===r.staffId&&active.digest===mac("classroom-pass-v1",active.id,r.id,b.bookingId)&&(!learning||learning.passRevision===b.revision&&learning.endedAt===null&&(learning.endsAt===null||learning.endsAt>now));
+    if(b.bookingStatus==="attended"&&!existing&&!recovery)return fail("CLASSROOM_STAFF_REQUIRED");
     if(!existing){
      if(!r?.codeState||r.startAt!==b.startAt||r.endAt!==b.endAt||r.day!==b.day)return fail("CLASSROOM_NOT_OPEN");
-     if(learningRows(s).some(x=>x.bookingId===b.bookingId)||audit)return fail("CLASSROOM_STAFF_REQUIRED");
-     const pin=JSON.stringify([b.bookingId,b.revision,r.id,r.codeState.digests.length,r.codeState.digests.at(-1)]);
+     if(!recovery&&(learning||audit))return fail("CLASSROOM_STAFF_REQUIRED");
+     const pin=JSON.stringify([b.bookingId,b.revision,r.id,r.codeState.digests.length,r.codeState.digests.at(-1),recovery?active.sessionDigest:null]);
      if(original===undefined)original=pin;else if(original!==pin)return fail("CLASSROOM_CHANGED");
     }
     const o=await readOwner(a.childId,b.parentId);
@@ -96,6 +98,17 @@ export function createClassroomJoin({repository,resolveStudent,readOwner,readEli
      return {ok:true,status:"CHECKED_IN",bookingId:b.bookingId,validUntil:active.validUntil};
     }
     if(!classroomCodeMatches({state:s,now:at,sessionId:r.id,plain,secret}))return fail("CLASSROOM_CODE_REFUSED");
+    if(recovery){
+     if(active.memberUntil!==final.validUntil||at>=active.validUntil||learning?.endsAt!=null&&at>=learning.endsAt)return fail("CLASSROOM_STAFF_REQUIRED");
+     // The CAS replaces only the session binding. No new attendance, seat,
+     // learning row, grant lifetime or deadline is created by recovery.
+     const next={...s,checkins:codes(s).map(x=>x.id===active.id?{...x,sessionDigest}:x)};
+     const saved=await repository.compareAndSet(snap.version,next);
+     if(saved.status==="conflict")continue;
+     if(saved.status!=="committed")return fail("COMMIT_UNCONFIRMED");
+     if(clock()>=active.validUntil)return fail("CLASSROOM_CHANGED");
+     return {ok:true,status:"CHECKED_IN",bookingId:b.bookingId,validUntil:active.validUntil};
+    }
     const grantId=newId(),revision=newId(),validUntil=Math.min(b.endAt,final.validUntil);
     const row={id:grantId,bookingId:b.bookingId,bookingRevision:b.revision,childId:b.childId,parentId:b.parentId,day:b.day,digest:mac("classroom-pass-v1",grantId,r.id,b.bookingId),issuedAt:at,expiresAt:Math.min(at+300000,b.endAt),attempts:1,status:"redeemed",claimId:null,issuerId:r.staffId,grantRevision:revision,sessionDigest,validUntil,memberUntil:final.validUntil};
     const attended={...b,bookingStatus:"attended",revision,updatedAt:at};
