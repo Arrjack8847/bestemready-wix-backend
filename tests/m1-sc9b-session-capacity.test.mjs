@@ -1,0 +1,27 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {dispatchAdminClassroom} from "../src/backend/m1/admin-classroom.js";
+import {createSchedulingRepository} from "../src/backend/m1/booking/repository.js";
+import {capacityFor,conflictsWithCapacity,capacityWeek} from "../src/backend/m1/booking/centre-capacity.js";
+import {remainingSeats,bookingConflict} from "../src/backend/m1/booking/booking-rules.js";
+import {slot} from "../src/backend/m1/booking/policy.js";
+const day="2026-12-04",target=slot(day,13,"robotics"),now=target.startAt+60000,staff={staffId:"staff-reviewer-00001",version:"v",permissions:["schedule:attendance"]};
+const b=i=>({...target,bookingId:"booking-"+String(i).padStart(16,"0"),revision:"revision-"+String(i).padStart(16,"0"),childId:"qa-j2-"+i.toString(16).padStart(64,"0"),parentId:"qa-j2-"+"f".repeat(64),bookingStatus:"booked",createdAt:target.startAt-1000,updatedAt:target.startAt-1000});
+test("SC9B lowers only this class, preserves seats, blocks new admission, raises again",async()=>{
+ const initial={scope:"combined-scheduling-preview-v1",commands:[],bookings:[b(1),b(2),b(3)]};
+ let row={environment:"private-preview",stateVersion:"initial",stateJson:JSON.stringify(initial)};
+ const db={get:async(c)=>c==="NizarSchedulingPreview"?structuredClone(row):null,replaceIfVersion:async(c,k,v,next)=>{if(row.stateVersion!==v)return false;row=structuredClone(next);return true;}};
+ const run=(input,actor=staff,at=now)=>dispatchAdminClassroom({input,db,clock:{now:()=>at},resolveStaff:async()=>actor});
+ const c={action:"classroom-capacity",startAt:target.startAt,limit:1,expectedRevision:null,expectedLimit:5};
+ assert.equal((await run(c,{...staff,permissions:[]})).status,"ADMIN_ACCESS_REQUIRED");
+ const saved=await run(c);assert.equal(saved.status,"CLASSROOM_CAPACITY_SAVED");
+ const repo=createSchedulingRepository({db,clock:()=>now}),s=(await repo.read()).state;
+ assert.deepEqual(s.bookings,initial.bookings);assert.equal(capacityFor(s,target),1);assert.equal(capacityFor(s,slot(day,14,"robotics")),5);assert.equal(capacityFor(s,slot("2026-12-11",13,"robotics")),5);
+ assert.equal(remainingSeats(s,target),0);assert.equal(bookingConflict(s,target,b(4).childId,now),"SLOT_FULL");
+ assert.equal(conflictsWithCapacity({...s,bookings:[...s.bookings,b(4)]},capacityWeek(s),now),true);
+ const view=await run({action:"classroom-status"});assert.equal(view.capacity.occupied,3);assert.equal(view.capacity.available,0);assert.equal(view.capacityRevision,saved.revision);
+ assert.equal((await run(c)).status,"CLASSROOM_CHANGED");
+ const raised=await run({...c,limit:15,expectedRevision:saved.revision,expectedLimit:1});assert.equal(raised.status,"CLASSROOM_CAPACITY_SAVED");
+ assert.equal(remainingSeats((await repo.read()).state,target),12);
+ assert.equal((await run({...c,startAt:target.startAt+3600000})).status,"CLASSROOM_NOT_CURRENT");
+});

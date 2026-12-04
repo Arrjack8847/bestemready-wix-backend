@@ -1,5 +1,5 @@
 import {extensionSeats,extensionOverlap,reservedExtensionSlots} from "./learning-extensions.js";
-import {capacityFor} from "./centre-capacity.js";
+import {capacityFor,capacityOverrideFor} from "./centre-capacity.js";
 // B3: identical capacity and overlap rules for display and reservation admission.
 import {POLICY} from "./policy.js";
 import {hasQueue,reservedOffers,n4} from "./automation-state.js";
@@ -8,8 +8,8 @@ export const overlaps=(a,b)=>a.startAt<b.endAt&&b.startAt<a.endAt;
 function remainingFromCount(state,target,queued,occupied){
  if(queued)return 0;
  const capacity=capacityFor(state,target);
- if(occupied>capacity)throw Error("INVALID_CAPACITY");
- return capacity-occupied;
+ if(occupied>capacity&&!capacityOverrideFor(state,target))throw Error("INVALID_CAPACITY");
+ return Math.max(0,capacity-occupied);
 }
 export function remainingSeats(state,target){
  if(hasQueue(state,target))return 0;
