@@ -5,12 +5,14 @@ import {createClassroomJoin} from "../src/backend/m1/booking/classroom-join.js";
 import {createClassroomCodeEngine} from "../src/backend/m1/booking/classroom-code.js";
 import {createCombinedCheckin} from "../src/backend/m1/booking/checkin-service.js";
 import {validateSchedule} from "../src/backend/m1/booking/repository.js";
+import {attendanceDetailRows} from "../src/backend/m1/admin-reports.js";
 import {createNicknameIdentity} from "../src/backend/m1/student-nickname-auth.js";
 const start=Date.parse("2026-12-04T10:00:00+08:00"),end=start+3600000,secret="ab".repeat(32),passSecret="cd".repeat(32),childId="qa-j2-"+"a".repeat(64),parentId="qa-j2-"+"b".repeat(64),accountId="s1-"+"c".repeat(64),token="a".repeat(43);
-async function fixture({walkIn=false,full=false}={}){
+async function fixture({walkIn=false,full=false,limit=null}={}){
  let now=start+1000,version=1,commits=0,charges=0,mode="",serial=0,actor={childId,accountId,sessionVersion:"session-v1",sessionToken:token},eligible=true;
  const booking={bookingId:"booking-123456789",childId,parentId,activity:"robotics",day:"2026-12-04",startAt:start,endAt:end,bookingStatus:"booked",revision:"revision-123456789",createdAt:start-1000,updatedAt:start-1000};
  let state={scope:"combined-scheduling-preview-v1",commands:[],bookings:walkIn?(full?Array.from({length:5},(_,i)=>({...booking,bookingId:'other-booking-id-'+i,childId:'qa-j2-'+String(i).repeat(64),revision:'other-revision-id-'+i})):[]):[booking],classroomSessions:[{id:"classroom-session-1",day:booking.day,startAt:start,endAt:end,openedAt:now,closedAt:null,staffId:"staff-preview-owner"}]};
+ if(limit!==null)state.capacityOverrides=[{startAt:start,limit,revision:"capacity-revision-01",staffId:"staff-preview-owner",updatedAt:now,grandfathered:state.bookings.length>limit?state.bookings.map(b=>b.bookingId):[]}];
  const repository={read:async()=>({version,state:structuredClone(state)}),compareAndSet:async(v,s)=>{commits++;if(mode==="conflict"){mode="";version++;return {status:"conflict"};}if(v!==version)return {status:"conflict"};validateSchedule(s);state=structuredClone(s);version++;return {status:mode==="unconfirmed"?"unconfirmed":"committed"};}};
  let plain="012345";
  const issuer=createClassroomCodeEngine({repository,clock:()=>now,secret,newCode:()=>plain,resolveStaff:async()=>({staffId:"staff-preview-owner",version:"v1",permissions:["schedule:attendance"]})});
@@ -75,7 +77,7 @@ test("SC2 walk-in without reservation checks in at 10:03 in one commit and retai
  assert.equal(r.status,"CHECKED_IN");assert.equal(r.validUntil,end);assert.equal(f.commits(),1);
  assert.equal(f.state().bookings.length,1);assert.equal(f.state().bookings[0].bookingStatus,"attended");
  assert.equal(f.state().bookings[0].createdAt,start+180000);
- assert.equal(f.state().n5.length,1);assert.equal(f.state().checkins.length,1);
+ assert.deepEqual(f.state().n5.map(a=>a.kind),["walk-in","verified-check-in"]);assert.equal(f.state().checkins.length,1);
  assert.equal((await f.legacy.verifyPass(null)).bookingId,r.bookingId);
  assert.deepEqual(await f.e.join("012345"),r);assert.equal(f.commits(),1);
 });
@@ -90,7 +92,7 @@ test("SC2 booked late arrival keeps original booking and expires on time",async(
  const g=await fixture({walkIn:true});g.at(end);assert.equal((await g.e.join("012345")).status,"CLASSROOM_NOT_OPEN");assert.equal(g.commits(),0);
 });
 test("SC2 walk-in CAS conflict retains one attendance and one attempt",async()=>{
- const f=await fixture({walkIn:true});f.mode("conflict");assert.equal((await f.e.join("012345")).status,"CHECKED_IN");assert.equal(f.charges(),1);assert.equal(f.state().bookings.length,1);assert.equal(f.state().n5.length,1);
+ const f=await fixture({walkIn:true});f.mode("conflict");assert.equal((await f.e.join("012345")).status,"CHECKED_IN");assert.equal(f.charges(),1);assert.equal(f.state().bookings.length,1);assert.deepEqual(f.state().n5.map(a=>a.kind),["walk-in","verified-check-in"]);
 });
 
 test("SC3 keeps all reserved seats through grace period, releases only one on correct walk-in",async()=>{
@@ -118,4 +120,20 @@ test("SC3 release and check-in survive CAS retry without duplicate audits",async
  const f=await fixture({walkIn:true,full:true});f.at(start+20*60000);f.mode("conflict");
  assert.equal((await f.e.join("012345")).status,"CHECKED_IN");assert.equal(f.charges(),1);
  assert.equal(f.state().n5.filter(a=>a.kind==="reservation-released").length,1);assert.equal(f.state().bookings.length,6);
+});
+
+test("SC10 actual shared-code admission appears as walk-in in attendance CSV projection",async()=>{
+ const f=await fixture({walkIn:true,limit:15});f.at(start+180000);
+ const r=await f.e.join("012345");assert.equal(r.status,"CHECKED_IN");
+ const nextDay=Date.parse("2026-12-05T00:01:00+08:00");
+ const rows=attendanceDetailRows(f.state(),nextDay,7);
+ assert.equal(rows.length,1);assert.equal(rows[0][5],"walk-in");assert.equal(rows[0][8],180);
+ assert.deepEqual(await f.e.join("012345"),r);assert.equal(f.state().n5.length,2);
+});
+test("SC10 zero or overallocated capacity blocks walk-in without cancelling existing reservations",async()=>{
+ const zero=await fixture({walkIn:true,limit:0});assert.equal((await zero.e.join("012345")).status,"SLOT_FULL");assert.equal(zero.commits(),0);
+ const over=await fixture({walkIn:true,full:true,limit:2});over.at(start+20*60000);
+ assert.equal((await over.e.join("012345")).status,"SLOT_FULL");assert.equal(over.commits(),0);assert.equal(over.state().bookings.filter(b=>b.bookingStatus==="cancelled").length,0);
+ const reserved=await fixture({limit:0});reserved.at(start+180000);
+ assert.equal((await reserved.e.join("012345")).status,"CHECKED_IN");assert.equal(reserved.state().bookings.length,1);
 });
