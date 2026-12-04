@@ -31,8 +31,11 @@ export function validateSchedule(s,scope=COMBINED_SCOPE){
  for(const b of s.bookings){
   if(ids.has(b.bookingId))throw Error("DUPLICATE_BOOKING");ids.add(b.bookingId);
   if(!occupying(b))continue;
-  const key=b.activity+"/"+b.startAt,prior=intervals.get(b.childId)??[];
-  if(prior.some(p=>p.startAt<b.endAt&&b.startAt<p.endAt))throw Error("OVERLAPPING_BOOKING");prior.push(b);intervals.set(b.childId,prior);
+  // validateBooking already enforces hour-aligned, exactly one-hour slots.
+  // The same child and numeric start time therefore uniquely identify an overlap,
+  // including across activities. Keep cancelled bookings outside this index.
+  const key=b.activity+"/"+b.startAt,prior=intervals.get(b.childId)??new Set(),start=Number(b.startAt);
+  if(prior.has(start))throw Error("OVERLAPPING_BOOKING");prior.add(start);intervals.set(b.childId,prior);
   const count=(slots.get(key)??0)+1;if(count>POLICY.capacityPerActivity)throw Error("CAPACITY");slots.set(key,count);
  }
  if(commands.some(c=>!ids.has(c.bookingId)))throw Error("ORPHAN_COMMAND");
