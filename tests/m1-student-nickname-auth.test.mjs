@@ -389,6 +389,9 @@ test("CI-N10 full classroom lifecycle: real PIN booking, shared code, automatic 
  assert.equal(afterRecovery.checkins.length,beforeRecovery.checkins.length);
  assert.notEqual(afterRecovery.checkins.find(x=>x.bookingId===guestJoin.body.bookingId).sessionDigest,beforeRecovery.checkins.find(x=>x.bookingId===guestJoin.body.bookingId).sessionDigest);
  assert.equal((await call(guestAgain,start)).body.endsAt,firstLearning.body.endsAt);
+ const deadlineAdmission=await call(guestAgain,{...level,includeDeadline:true});assert.equal(deadlineAdmission.http,200);assert.equal(deadlineAdmission.body.status,"PROJECT_ACCESS_GRANTED");assert.equal(deadlineAdmission.body.observedAt,f.time.value);assert.equal(deadlineAdmission.body.endsAt,firstLearning.body.endsAt);
+ const lockedAdmission=await call(guestAgain,{action:"nickname-project-access",target:{kind:"level",level:2},includeDeadline:true});assert.equal(lockedAdmission.body.ok,false);assert.equal(lockedAdmission.body.status,"LEVEL_LOCKED");assert.equal(lockedAdmission.body.endsAt,undefined);
+ assert.equal((await call(guest,{...level,includeDeadline:true})).body.ok,false);
  const overview=await call(guestAgain,{action:"nickname-lab-overview"});assert.equal(overview.http,200);assert.equal(overview.body.status,"LAB_OVERVIEW");assert.equal(overview.body.endsAt,firstLearning.body.endsAt);
  assert.equal((await call(guest,{action:"nickname-lab-overview"})).body.ok,false);
  assert.equal((await call(guest,level)).body.ok,false);
@@ -398,6 +401,7 @@ test("CI-N10 full classroom lifecycle: real PIN booking, shared code, automatic 
  const guestThird=(await auth.dispatch(login("ClassroomGuest","628493"))).body;
  assert.equal((await call(guestThird,join)).body.status,"CLASSROOM_STAFF_REQUIRED");
  const endedOverview=await call(guestAgain,{action:"nickname-lab-overview"});assert.equal(endedOverview.body.ok,false);
+ const endedAdmission=await call(guestAgain,{...level,includeDeadline:true});assert.equal(endedAdmission.body.ok,false);assert.equal(endedAdmission.body.endsAt,undefined);
  assert.equal((await classroom({action:"classroom-close",sessionId:opened.session.id})).status,"CLASSROOM_CLOSED");
  for(const [index,s] of [a,b].entries()){
   assert.equal((await call(s,start)).body.status,"LEARNING_RUNNING");
