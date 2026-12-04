@@ -13,8 +13,21 @@ export function createStudentContext({db,auth,crypto,clock,emails,mailerFor,open
    for(const email of emails){const service=svc(email,student);if(await service.resolveIdentity(token))return {email,service,parentId:"qa-j2-"+auth.identityDigest("parent-preview-session",email)};}
    return null;
   }
-  async function payer(token){const found=await locate(token,false);if(!found)return null;const row=await db.get("AuthSessions",auth.sessionDigest(token));const created=Date.parse(typeof row?.createdAt==="string"?row.createdAt:row?.createdAt?.$date);if(row?.accountType!=="parent-test"||row.accountId!==found.parentId.slice(6)||row.sessionDigest!==auth.sessionDigest(token)||row.revokedAt!=null||!Number.isFinite(created)||created>clock.now()||clock.now()-created>600000)return null;return {role:"payer",parentId:found.parentId};}
-  async function proof(token){const found=await locate(token,true);if(!found)return null;const row=await db.get("AuthSessions",auth.sessionDigest(token));const created=Date.parse(typeof row?.createdAt==="string"?row.createdAt:row?.createdAt?.$date);if(row?.accountType!==(open?"student-email-proof-v2":"student-email-proof")||row.accountId!==(open?found.parentId.slice(6):auth.identityDigest("student-proof/parent-preview-session",found.email))||row.sessionDigest!==auth.sessionDigest(token)||!Number.isFinite(created)||created>clock.now()||clock.now()-created>=300000||row.revokedAt!=null)return null;return {role:"student-email-proof",parentId:found.parentId,stateVersion:row.stateVersion};}
+  // Open-email sessions use one strongly read, fully validated snapshot per authorization.
+  // Separate authorization calls and proof consumption still perform fresh reads.
+  async function loadRole(token,student){
+   if(open){
+    if(!tokenValid(token))return null;
+    const service=student?directProof:directPayer;
+    const snapshot=await service.resolveSessionSnapshot(token);
+    return snapshot?{found:{service,parentId:"qa-j2-"+snapshot.row.accountId},row:snapshot.row}:null;
+   }
+   const found=await locate(token,student);
+   if(!found)return null;
+   return {found,row:await db.get("AuthSessions",auth.sessionDigest(token))};
+  }
+  async function payer(token){const loaded=await loadRole(token,false);if(!loaded)return null;const {found,row}=loaded;const created=Date.parse(typeof row?.createdAt==="string"?row.createdAt:row?.createdAt?.$date);if(row?.accountType!=="parent-test"||row.accountId!==found.parentId.slice(6)||row.sessionDigest!==auth.sessionDigest(token)||row.revokedAt!=null||!Number.isFinite(created)||created>clock.now()||clock.now()-created>600000)return null;return {role:"payer",parentId:found.parentId};}
+  async function proof(token){const loaded=await loadRole(token,true);if(!loaded)return null;const {found,row}=loaded;const created=Date.parse(typeof row?.createdAt==="string"?row.createdAt:row?.createdAt?.$date);if(row?.accountType!==(open?"student-email-proof-v2":"student-email-proof")||row.accountId!==(open?found.parentId.slice(6):auth.identityDigest("student-proof/parent-preview-session",found.email))||row.sessionDigest!==auth.sessionDigest(token)||!Number.isFinite(created)||created>clock.now()||clock.now()-created>=300000||row.revokedAt!=null)return null;return {role:"student-email-proof",parentId:found.parentId,stateVersion:row.stateVersion};}
   async function consume(token,expected){const current=await proof(token);if(!current||current.parentId!==expected.parentId||current.stateVersion!==expected.stateVersion)return false;const digest=auth.sessionDigest(token),row=await db.get("AuthSessions",digest);if(!row||row.stateVersion!==expected.stateVersion||row.revokedAt!=null)return false;const next={sessionDigest:row.sessionDigest,accountId:row.accountId,accountType:row.accountType,createdAt:row.createdAt,expiresAt:row.expiresAt,revokedAt:{$date:new Date(clock.now()).toISOString()},stateVersion:auth.newVersion()};return await db.replaceIfVersion("AuthSessions",digest,row.stateVersion,next)===true;}
   const familyFor=(parentId)=>createFamilyPreview({db,crypto:auth,clock,resolveSession:async()=>({accountType:"parent-test",accountId:parentId.slice(6)})});
   const allowedParents=new Set(emails.map(email=>"qa-j2-"+auth.identityDigest("parent-preview-session",email)));
