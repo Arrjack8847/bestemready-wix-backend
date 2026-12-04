@@ -240,3 +240,29 @@ test("BI1 denies booking if session revoked or credential changed during child o
   assert.equal(result.http,401);assert.equal((await createSchedulingRepository({db:f.db,clock:f.clock.now}).read()).state.bookings.length,0);
  }
 });
+
+test("PF7 combined dashboard is read-only, scoped to the live session and uses one authentication bracket",async()=>{
+ const f=setup();await registerStudent({...f,input:registration("DashboardStudent","394827")});await registerStudent({...f,input:registration("DashboardOther","739482")});grantTestMembership(f);
+ const auth=createNicknameIdentity(f),a=(await auth.dispatch(login("DashboardStudent","394827"))).body,b=(await auth.dispatch(login("DashboardOther","739482"))).body;
+ const input={action:"nickname-dashboard-read"},before=JSON.stringify([...f.rows]),get=f.db.get;let authReads=0;
+ f.db.get=async(c,k)=>{if(c==="M1StudentAccounts"||c==="M1StudentSessions")authReads++;return get(c,k);};
+ const r=await auth.dispatch(input,a.studentToken);assert.equal(r.http,200);assert.equal(r.body.status,"DASHBOARD_LOADED");assert.deepEqual(r.body.student,a.student);assert.equal(r.body.courses.length,2);assert.equal(r.body.membership.status,"active");assert.equal(r.body.membershipStatus,"ready");assert.equal(authReads,8);
+ authReads=0;await auth.dispatch({action:"nickname-progress-read"},a.studentToken);await auth.dispatch({action:"nickname-membership-status"},a.studentToken);assert.equal(authReads,16);
+ assert.equal((await auth.dispatch(input,b.studentToken)).body.student.id,b.student.id);assert.equal(JSON.stringify([...f.rows]),before);
+ assert.equal((await auth.dispatch({...input,studentId:b.student.id},a.studentToken)).http,400);assert.equal((await auth.dispatch(input)).http,401);
+});
+test("PF7 membership failure does not hide valid progress or assert membership eligibility",async()=>{
+ const f=setup();await registerStudent({...f,input:registration("DashboardStudent","394827")});const auth=createNicknameIdentity(f),a=(await auth.dispatch(login("DashboardStudent","394827"))).body;
+ const get=f.db.get;f.db.get=async(c,k)=>{if(c==="SandboxBillingState")throw Error("unavailable");return get(c,k);};
+ const r=await auth.dispatch({action:"nickname-dashboard-read"},a.studentToken);assert.equal(r.http,200);assert.equal(r.body.membership,null);assert.equal(r.body.membershipStatus,"unavailable");assert.equal(r.body.courses.length,2);
+});
+test("PF7 concurrent logout during combined reads returns no private data",async()=>{
+ const f=setup();await registerStudent({...f,input:registration("DashboardStudent","394827")});const auth=createNicknameIdentity(f),a=(await auth.dispatch(login("DashboardStudent","394827"))).body;
+ const get=f.db.get;let revoked=false;f.db.get=async(c,k)=>{if(c==="M1StudentProgress"&&!revoked){revoked=true;await auth.revoke(a.studentToken);}return get(c,k);};
+ const r=await auth.dispatch({action:"nickname-dashboard-read"},a.studentToken);assert.equal(r.http,401);assert.deepEqual(r.body,{ok:false,status:"STUDENT_AUTH_REQUIRED"});
+});
+test("PF7 invalid progress fails closed even if membership is valid",async()=>{
+ const f=setup();await registerStudent({...f,input:registration("DashboardStudent","394827")});grantTestMembership(f);const auth=createNicknameIdentity(f),a=(await auth.dispatch(login("DashboardStudent","394827"))).body;
+ f.rows.set("M1StudentProgress/m1-"+a.student.id+"-robot",{invalid:true});
+ const r=await auth.dispatch({action:"nickname-dashboard-read"},a.studentToken);assert.equal(r.http,503);assert.deepEqual(r.body,{ok:false,status:"PROGRESS_UNAVAILABLE"});
+});

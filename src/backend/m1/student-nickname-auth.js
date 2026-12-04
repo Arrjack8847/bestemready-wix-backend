@@ -27,7 +27,8 @@ import {readInitialMembership,readMembershipHistory} from "./membership-status.j
 import {createQuizService} from "./student-quiz.js";
 import {ensureStudentProgress} from "./student-progress.js";
 import {saveLearningActivity} from "./student-progress-save.js";
-import {readStudentProgress} from "./student-progress-read.js";
+import {readStudentProgress,view} from "./student-progress-read.js";
+import {PROGRESS_COLLECTION} from "./student-progress.js";
 import {normalizeNickname,nicknameRecordId} from "./student-registration.js";
 const A="M1StudentAccounts",S="M1StudentSessions",TTL=14400000;
 const idOK=id=>typeof id==="string"&&/^qa-j2-[a-f0-9]{64}$/.test(id);
@@ -172,6 +173,24 @@ export function createNicknameIdentity({db,crypto,clock,rate,membershipCryptoFor
    if(input?.action==="nickname-level-progress"){
     if(!exact(input,["action"]))return reply(400,"INVALID_INPUT");
     const result=await readLevelProgress({db,resolveStudent});return {http:result.ok?200:result.status==="STUDENT_AUTH_REQUIRED"?401:503,body:result};
+   }
+   // PF7.1: fixed-purpose display snapshot; never a booking or learning admission credential.
+   if(input?.action==="nickname-dashboard-read"){
+    if(!exact(input,["action"]))return reply(400,"INVALID_INPUT");
+    const found=await readSession(token);if(!found)return reply(401,"STUDENT_AUTH_REQUIRED");
+    const studentId=found.account.studentId,accountId=found.row.accountId;
+    const [progress,membership]=await Promise.allSettled([
+     Promise.all(["robot","drone"].map(async course=>view(await db.get(PROGRESS_COLLECTION,"m1-"+studentId+"-"+course),studentId,course))),
+     (async()=>readInitialMembership({db,crypto:await membershipCryptoFor(),clock,studentId,accountId}))()
+    ]);
+    // No private projection is returned until the original session and account
+    // have been independently verified again after all business reads.
+    const fresh=await readSession(token);
+    if(!fresh||!sameSession(found.row,fresh.row)||fresh.account.studentId!==studentId||fresh.account.nickname!==found.account.nickname||fresh.account.stateVersion!==found.account.stateVersion||fresh.account.pinHash!==found.account.pinHash)return reply(401,"STUDENT_AUTH_REQUIRED");
+    if(progress.status!=="fulfilled")return reply(503,"PROGRESS_UNAVAILABLE");
+    // An unavailable membership must not be interpreted as expired or absent.
+    const observed=membership.status==="fulfilled"?membership.value:null;
+    return reply(200,"DASHBOARD_LOADED",{student:{id:studentId,name:fresh.account.nickname},courses:progress.value,membership:observed,membershipStatus:observed?"ready":"unavailable"});
    }
    if(input?.action==="nickname-progress-read"&&exact(input,["action"])){
     // The nickname session, not a caller-supplied student ID or legacy family record, owns this read.
