@@ -24,3 +24,18 @@ test("SC4 empty slot returns verified capacity and no-slot response has null cap
  const r=await dispatchAdminClassroom(args);assert.deepEqual(r.capacity,{limit:5,occupied:0,available:5,reserved:0,present:0,released:0,graceEndsAt:null});
  const g=await dispatchAdminClassroom({...args,clock:{now:()=>Date.parse("2026-12-05T12:30:00+08:00")}});assert.equal(g.capacity,null);
 });
+
+test("SC5 read-only expiry reconciliation survives next slot and preserves unconfirmed reservations",async()=>{
+ const startAt=now-1800000,endAt=startAt+3600000,day="2026-12-04",parentId="qa-j2-"+"b".repeat(64),childId="qa-j2-"+"a".repeat(64);
+ const b={bookingId:"booking-123456789",childId,parentId,activity:"robotics",day,startAt,endAt,bookingStatus:"booked",revision:"revision-123456789",createdAt:startAt-1000,updatedAt:startAt-1000};
+ const session={id:"classroom-session-1",day,startAt,endAt,openedAt:startAt+1000,closedAt:null,staffId:actor.staffId};
+ const state={scope:"combined-scheduling-preview-v1",commands:[],bookings:[b],classroomSessions:[session]};
+ const db={get:async(c)=>c==="NizarSchedulingPreview"?{environment:"private-preview",stateVersion:"schedule-v1",stateJson:JSON.stringify(state)}:null};
+ const before=await dispatchAdminClassroom({...args,db});assert.equal(before.lastClosure,null);
+ const after=await dispatchAdminClassroom({...args,db,clock:{now:()=>endAt}});
+ assert.equal(after.status,"ADMIN_CLASSROOM");assert.equal(after.session,null);
+ assert.deepEqual(after.lastClosure,{sessionId:session.id,startAt,endAt,closedAt:endAt,reason:"expired",recorded:0,unconfirmed:1,released:0,noShows:0,excused:0});
+ assert.equal(state.bookings[0].bookingStatus,"booked");
+ session.closedAt=startAt+1200000;
+ const manual=await dispatchAdminClassroom({...args,db});assert.equal(manual.lastClosure.reason,"manual");assert.equal(manual.lastClosure.closedAt,session.closedAt);
+});
